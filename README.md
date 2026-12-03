@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Desktop-Tauri%20v2-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Stage-Early%20Alpha-f59e0b?style=flat-square" alt="Early Stage" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
+  <a href="https://space.bilibili.com/178820690"><img src="https://img.shields.io/badge/Bilibili-Space-00A1D6?style=flat-square&logo=bilibili&logoColor=white" alt="Bilibili 主页" /></a>
 </p>
 
 <p>
@@ -48,6 +49,8 @@
 **本地 AI 助手**是一个**有边界、讲人话的受控桌面 Agent**，围绕 **确定性优先、只读体检、操作前弹窗确认、不编造不越权** 四项原则构建：能用代码查清的直接读真实机器数据给结论；涉及下载与改文件必须说明后果、经本人点头再执行。
 
 > **早期版本说明**：本项目目前仍处于早期开发阶段（`v0.1.0`），能力覆盖和细节体验都在持续迭代中。如果在使用中遇到 Bug、误判或希望补充的常见软件官网与排查场景，欢迎直接提交 [Issue](https://github.com/SparkforDream/local-ai-helper-tauri/issues)。
+
+**作者 B 站主页**：项目演示视频与后续更新动态同步发布在 [B 站个人主页（space.bilibili.com/178820690）](https://space.bilibili.com/178820690)，欢迎关注交流。
 
 ---
 
