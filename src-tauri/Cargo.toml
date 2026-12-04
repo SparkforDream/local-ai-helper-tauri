@@ -2,7 +2,8 @@
 name = "local-ai-helper"
 version = "0.1.0"
 description = "本地 AI 助手"
-authors = ["YG"]
+authors = ["SparkforDream"]
+license = "AGPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.77.2"
 

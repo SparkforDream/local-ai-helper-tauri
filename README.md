@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Core-Rust-b7410e?style=flat-square&logo=rust&logoColor=white" alt="Rust Core" />
   <img src="https://img.shields.io/badge/Desktop-Tauri%20v2-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Stage-Early%20Alpha-f59e0b?style=flat-square" alt="Early Stage" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0 License" /></a>
   <a href="https://space.bilibili.com/178820690"><img src="https://img.shields.io/badge/Bilibili-Space-00A1D6?style=flat-square&logo=bilibili&logoColor=white" alt="Bilibili 主页" /></a>
 </p>
 
@@ -230,4 +230,4 @@ cargo tauri build --bundles nsis
 
 ## License
 
-[MIT](./LICENSE)
+本项目采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 开源协议（Copyright © 2026 SparkforDream）。任何修改后的二次分发或联网部署，均须公开对应完整源码、保留原作者版权声明并沿用 AGPL-3.0 协议。
