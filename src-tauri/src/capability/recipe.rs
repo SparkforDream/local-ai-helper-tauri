@@ -22,6 +22,12 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 // ─────────────────────────────────────────── recipe 定义
 
 /// 一个软件的四步配方。
@@ -39,6 +45,9 @@ pub struct Recipe {
     /// 期望的文件大小（字节）。用来在下载后判断是否完整。
     /// 官方不公示哈希，所以用「大小 + 数字签名」双重校验。
     pub size: u64,
+    /// 滚动更新类官网直链（如火绒自动跳转最新版）的合法体积区间 `(min, max)`。
+    /// 为 `Some` 时按区间 + 强制 `Valid` 数字签名校验；为 `None` 时精确比对 `size`。
+    pub size_range: Option<(u64, u64)>,
     /// 装完之后怎么判断装好了：这些路径任一存在即为已装
     pub verify_paths: &'static [&'static str],
     /// 装完之后怎么判断：注册表位置（可选）
@@ -49,7 +58,7 @@ pub struct Recipe {
     pub note: &'static str,
 }
 
-/// 目前只收两个。每加一个都要实测过下载与验证，宁缺毋滥。
+/// 5 款实测验证过的四步安装配方，全部只走官方 HTTPS 直链。
 pub const RECIPES: &[Recipe] = &[
     Recipe {
         id: "steam",
@@ -57,6 +66,7 @@ pub const RECIPES: &[Recipe] = &[
         url: "https://media.st.dl.eccdnx.com/client/installer/SteamSetup.exe",
         filename: "SteamSetup.exe",
         size: 2_380_800,
+        size_range: Some((1_500_000, 10_000_000)),
         verify_paths: &[
             r"C:\Program Files (x86)\Steam\steam.exe",
             r"C:\Program Files\Steam\steam.exe",
@@ -73,11 +83,58 @@ pub const RECIPES: &[Recipe] = &[
         url: "https://www.7-zip.org/a/7z2501-x64.exe",
         filename: "7z2501-x64.exe",
         size: 1_600_000,
+        size_range: None,
         verify_paths: &[r"C:\Program Files\7-Zip\7zFM.exe"],
         verify_reg: None,
         // 7-Zip 支持 /S 静默安装
         install_args: Some(&["/S"]),
         note: "7-Zip 可以静默装，不用你点。",
+    },
+    Recipe {
+        id: "huorong",
+        name: "火绒安全",
+        url: "https://www.huorong.cn/product/downloadHr60.php?pro=hr60&plat=x64UrlAll",
+        filename: "HuorongSetup.exe",
+        size: 72_204_280,
+        size_range: Some((40_000_000, 160_000_000)),
+        verify_paths: &[
+            r"C:\Program Files\Huorong\Sysdiag\bin\HipsMain.exe",
+            r"C:\Program Files (x86)\Huorong\Sysdiag\bin\HipsMain.exe",
+        ],
+        verify_reg: Some(r"HKLM\SOFTWARE\Huorong\Sysdiag"),
+        install_args: None,
+        note: "火绒安装界面清爽无捆绑，打开后按提示点「极速安装」即可。",
+    },
+    Recipe {
+        id: "everything",
+        name: "Everything",
+        url: "https://www.voidtools.com/Everything-1.4.1.1032.x64-Setup.exe",
+        filename: "Everything-1.4.1.1032.x64-Setup.exe",
+        size: 1_998_736,
+        size_range: None,
+        verify_paths: &[
+            r"C:\Program Files\Everything\Everything.exe",
+            r"C:\Program Files (x86)\Everything\Everything.exe",
+        ],
+        verify_reg: Some(r"HKLM\SOFTWARE\voidtools\Everything"),
+        install_args: None,
+        note: "Everything 安装向导支持中文，一路默认下一步即可，装完秒搜全盘文件。",
+    },
+    Recipe {
+        id: "wechat",
+        name: "微信 PC 版",
+        url: "https://dldir1v6.qq.com/weixin/Universal/Windows/WeChatWin_4.2.1.exe",
+        filename: "WeChatWin_4.2.1.exe",
+        size: 269_963_808,
+        size_range: None,
+        verify_paths: &[
+            r"C:\Program Files\Tencent\Weixin\Weixin.exe",
+            r"C:\Program Files\Tencent\WeChat\WeChat.exe",
+            r"C:\Program Files (x86)\Tencent\WeChat\WeChat.exe",
+        ],
+        verify_reg: Some(r"HKCU\Software\Tencent\Weixin"),
+        install_args: None,
+        note: "安装时可点「更多选项」把安装路径和聊天文件改到 D 盘，省下 C 盘空间。",
     },
 ];
 
@@ -182,10 +239,13 @@ pub fn step1_download(args: &Args) -> Result<Value, String> {
     }
 
     // 用系统自带 curl，免装依赖。范围：全量下载。
-    let out = Command::new("curl.exe")
-        .args(["-L", "--max-time", "300", "-o"])
+    let mut cmd = Command::new("curl.exe");
+    cmd.args(["-L", "--max-time", "300", "-o"])
         .arg(&dest)
-        .arg(r.url)
+        .arg(r.url);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd
         .output()
         .map_err(|e| format!("调用 curl 失败：{e}"))?;
 
@@ -195,11 +255,15 @@ pub fn step1_download(args: &Args) -> Result<Value, String> {
     }
 
     let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    let matched = match r.size_range {
+        Some((lo, hi)) => bytes >= lo && bytes <= hi,
+        None => bytes == r.size,
+    };
     Ok(json!({
         "path": dest.display().to_string(),
         "bytes": bytes,
         "expectedBytes": r.size,
-        "matched": bytes == r.size,
+        "matched": matched,
     }))
 }
 
@@ -219,23 +283,42 @@ pub fn step2_verify(args: &Args) -> Result<Value, String> {
     }
 
     let bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-    let size_ok = bytes == r.size;
+    let (size_ok, size_detail) = match r.size_range {
+        Some((lo, hi)) => {
+            let ok = bytes >= lo && bytes <= hi;
+            let msg = if ok {
+                format!("体积在预期范围内（{} 字节）", bytes)
+            } else {
+                format!("体积异常：实得 {} 字节（正常范围 {}~{}）", bytes, lo, hi)
+            };
+            (ok, msg)
+        }
+        None => {
+            let ok = bytes == r.size;
+            let msg = if ok {
+                format!("大小一致（{} 字节）", bytes)
+            } else {
+                format!("大小不符：期望 {} 实得 {}", r.size, bytes)
+            };
+            (ok, msg)
+        }
+    };
 
-    // 数字签名：官方软件应该带有效签名。
-    // 这不是绝对证明（hash 才是），但能挡掉大部分被替换的文件。
+    // 数字签名：滚动直链强制要求 Valid，固定版本禁止 Invalid。
     let sig = check_signature(&p);
+    let sig_ok = if r.size_range.is_some() {
+        sig == "Valid"
+    } else {
+        sig != "Invalid"
+    };
 
     Ok(json!({
-        "ok": size_ok && sig != "Invalid",
+        "ok": size_ok && sig_ok,
         "sizeOk": size_ok,
         "actualBytes": bytes,
         "expectedBytes": r.size,
         "signature": sig,
-        "detail": if size_ok {
-            format!("大小一致（{} 字节）", bytes)
-        } else {
-            format!("大小不符：期望 {} 实得 {}", r.size, bytes)
-        },
+        "detail": size_detail,
     }))
 }
 
@@ -245,10 +328,11 @@ fn check_signature(path: &Path) -> String {
         path.display().to_string().replace('\'', "''")
     );
     for exe in ["powershell.exe", "pwsh.exe"] {
-        if let Ok(o) = Command::new(exe)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-        {
+        let mut cmd = Command::new(exe);
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(o) = cmd.output() {
             if o.status.success() {
                 let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
                 if !t.is_empty() {
@@ -392,8 +476,13 @@ mod tests {
 
     #[test]
     fn 大小必须是正数() {
+        assert_eq!(RECIPES.len(), 5, "v0.2.0 应收录 5 款安全安装配方");
         for r in RECIPES {
             assert!(r.size > 0, "{} 的 size 未填", r.id);
+            if let Some((lo, hi)) = r.size_range {
+                assert!(lo > 0 && lo < hi, "{} 的 size_range 非法", r.id);
+                assert!(r.size >= lo && r.size <= hi, "{} 的参考 size 不在区间内", r.id);
+            }
         }
     }
 

@@ -142,12 +142,20 @@
         <div class="chat-log-wrap">
           <div class="chat-log" id="chat-log">
             <div class="msg bot">
-              <div class="bubble">有什么想问的直接说。卡顿体检、C 盘占满、找正版官网、蓝屏/没声音急救都能直接查；涉及新建或删除空文件夹的操作，默认会先弹窗问你确认。</div>
+              <div class="bubble">有什么想问的直接说。卡顿体检、开机自启慢、硬盘与电池健康、C 盘占满、找正版官网与报错码急救都能直接查；涉及新建或删除空文件夹的操作，默认会先弹窗问你确认。</div>
             </div>
             <div class="quick-grid" id="chat-quick-grid" aria-label="常用快捷问题">
               <button class="quick-card" type="button" data-quick="我电脑最近好卡，帮我体检一下">
                 <span class="qc-t">查电脑为什么卡</span>
                 <span class="qc-d">五项硬指标实测 + 最占内存程序</span>
+              </button>
+              <button class="quick-card" type="button" data-quick="帮我查一下哪些软件开机自启，开机好慢">
+                <span class="qc-t">查开机自启慢</span>
+                <span class="qc-d">只读列出开机启动项，揪出拖慢开机的程序</span>
+              </button>
+              <button class="quick-card" type="button" data-quick="帮我查一下硬盘健不健康">
+                <span class="qc-t">查硬盘与电池健康</span>
+                <span class="qc-d">只读检测硬盘 SMART 健康状态与电池损耗</span>
               </button>
               <button class="quick-card" type="button" data-quick="C 盘爆满了，帮我看看什么最占空间">
                 <span class="qc-t">C 盘满了找大项</span>
@@ -155,19 +163,11 @@
               </button>
               <button class="quick-card" type="button" data-quick="解压软件去哪下">
                 <span class="qc-t">找正版官网防假站</span>
-                <span class="qc-d">28 款实测官网直达，避开高速下载器</span>
+                <span class="qc-d">内置实测官网与驱动入口，避开高速下载器</span>
               </button>
-              <button class="quick-card" type="button" data-quick="帮我测一下现在网通不通">
-                <span class="qc-t">测一下网通不通</span>
-                <span class="qc-d">检测网关、DNS 与外网连通延迟</span>
-              </button>
-              <button class="quick-card" type="button" data-quick="电脑突然蓝屏了怎么办">
-                <span class="qc-t">蓝屏 / 没声音急救</span>
-                <span class="qc-d">按步骤排查，不用乱装万能驱动</span>
-              </button>
-              <button class="quick-card" type="button" data-quick="右下角老弹广告和流氓软件怎么彻底清干净">
-                <span class="qc-t">清理弹窗与流氓软件</span>
-                <span class="qc-d">关自启、系统查杀与无残留卸载</span>
+              <button class="quick-card" type="button" data-quick="打开软件提示0xc000007b怎么办">
+                <span class="qc-t">报错码 / 故障急救</span>
+                <span class="qc-d">0xc000007b、缺 DLL、打印机脱机与蓝屏排查</span>
               </button>
             </div>
           </div>

@@ -567,6 +567,21 @@ fn format_step_outcome(cap_id: &str, data: &Value) -> String {
             let label = data.get("label").and_then(|v| v.as_str()).unwrap_or("系统界面");
             format!("已打开 {label}")
         }
+        "sys.startup_list" => {
+            let total = data.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+            let heavy = data.get("heavyCount").and_then(|v| v.as_u64()).unwrap_or(0);
+            format!("共读到 {total} 个开机自启项，其中 {heavy} 个为常见可关闭第三方程序")
+        }
+        "hw.disk_health" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("硬盘健康检测完成")
+            .to_string(),
+        "hw.battery" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("电池健康检测完成")
+            .to_string(),
         "proc.top" => {
             let items: Vec<String> = data
                 .as_array()

@@ -48,7 +48,7 @@
 
 **本地 AI 助手**是一个**有边界、讲人话的受控桌面 Agent**，围绕 **确定性优先、只读体检、操作前弹窗确认、不编造不越权** 四项原则构建：能用代码查清的直接读真实机器数据给结论；涉及下载与改文件必须说明后果、经本人点头再执行。
 
-> **早期版本说明**：本项目目前仍处于早期开发阶段（`v0.1.0`），能力覆盖和细节体验都在持续迭代中。如果在使用中遇到 Bug、误判或希望补充的常见软件官网与排查场景，欢迎直接提交 [Issue](https://github.com/SparkforDream/local-ai-helper-tauri/issues)。
+> **早期版本说明**：本项目目前仍处于早期开发阶段（`v0.2.0`），能力覆盖和细节体验都在持续迭代中。如果在使用中遇到 Bug、误判或希望补充的常见软件官网与排查场景，欢迎直接提交 [Issue](https://github.com/SparkforDream/local-ai-helper-tauri/issues)。
 
 **作者 B 站主页**：项目演示视频与后续更新动态同步发布在 [B 站个人主页（space.bilibili.com/178820690）](https://space.bilibili.com/178820690)，欢迎关注交流。
 
@@ -60,9 +60,9 @@
 
 | 下载渠道 | 文件 / 入口 | 说明 |
 | --- | --- | --- |
-| **GitHub Releases（推荐）** | [**`LocalAIHelper_0.1.0_x64-setup.exe`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 约 15.3 MB 单文件安装程序，内置精简版 Vulkan `llama-server` 推理引擎，Release 页面附完整 SHA-256 校验值 |
-| **国内直下镜像（蓝奏云）** | [**蓝奏云下载链接**](https://wwblz.lanzouu.com/iL3Q34h7m88h)（提取码：`11`） | 浏览器直接下载，无客户端捆绑、不限速 |
-| **发行版源码包** | [**`code.zip`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 对应 `v0.1.0` 标签的完整源码快照，支持本地复现与自行编译 |
+| **GitHub Releases（推荐）** | [**`LocalAIHelper_0.2.0_x64-setup.exe`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 约 15 MB 单文件安装程序，内置精简版 Vulkan `llama-server` 推理引擎，Release 页面附完整 SHA-256 校验值 |
+| **国内直下镜像（蓝奏云）** | [**蓝奏云下载链接**](https://wwblz.lanzouu.com/b01i61inji)（提取码：`11`） | 浏览器直接下载，无客户端捆绑、不限速 |
+| **发行版源码包** | [**`code.zip`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 对应 `v0.2.0` 标签的完整源码快照，支持本地复现与自行编译 |
 
 > **关于 Windows SmartScreen 提示**：由于个人开源安装包暂未购买商业代码签名证书，首次运行安装程序时 Windows 可能弹出「Windows 已保护你的电脑」拦截框；点击 **更多信息 → 仍要运行** 即可正常安装，也可拉取本仓库源码自行编译验证。
 
@@ -86,11 +86,11 @@
 | 能力模块 | 解决的痛点 | 核心机制与安全边界 |
 | --- | --- | --- |
 | **官网白名单与拼写容错** | 搜软件拼错字母误进李鬼站、踩捆绑安装包 | 内置经 HTTP 实测核验的常见软件官网白名单，结合编辑距离与中文变体容错；直接给出正版地址与常见避坑提示，不复述错字、不说教 |
-| **只读硬件与卡顿体检** | 看不懂硬件配置，搞不清电脑到底卡在内存、C 盘还是硬盘 | 绕过 Windows WMI `AdapterRAM` 4GB 溢出与核显共享内存虚高（`nvidia-smi` → 注册表 `qwMemorySize` → WMI 三级取值）；按内存空闲、C 盘余量、磁盘响应、磁盘忙度、CPU 降频五项硬阈值判因，联动定位占内存进程与大目录 |
-| **四步安全安装编排** | 找不到官方下载按钮、不知道电脑是否已装过 | 对已收录安装配方执行「探测已装 → HTTPS 官网下载 → 体积与数字签名核验 → 本人确认后安装与启动核验」 |
+| **只读硬件与卡顿体检** | 看不懂硬件配置，搞不清电脑到底卡在内存、C 盘、自启动还是硬盘老化 | 绕过 Windows WMI `AdapterRAM` 4GB 溢出与核显共享内存虚高（`nvidia-smi` → 注册表 `qwMemorySize` → WMI 三级取值）；按内存空闲、C 盘余量、磁盘响应、磁盘忙度、CPU 降频五项硬阈值判因，并支持只读排查开机自启动项、硬盘 SMART 健康度与电池损耗 |
+| **四步安全安装编排** | 找不到官方下载按钮、不知道电脑是否已装过 | 支持 7-Zip、Steam、火绒安全、Everything、微信 5 款常见软件，执行「探测已装 → HTTPS 官网下载 → 体积与数字签名核验 → 本人确认后安装与启动核验」 |
 | **受控 Agent 与权限制动** | 既想让 AI 帮查本机状态，又怕模型幻觉乱删文件 | 采用「模型拆待办 → Rust 权限制动 → 观察回喂 → 审计记录」闭环；纯咨询类问题自动屏蔽写操作；硬编码禁止格式化、强制递归删目录、关闭系统防护等高危操作 |
 | **四档分级联网检索** | 遇到冷门报错码或新软件，本地规则与小模型知识过时 | 支持关闭 / 内置免 Key（微软官方技术库 + 必应国内）/ 博查 / Tavily；内置强制安全过滤器屏蔽下载站、高危后缀与捆绑词，回答附可点击来源标签，断网静默降级 |
-| **新手应急与排查指引** | 蓝屏、没声音、弹窗广告、重装驱动、C 盘爆红不知所措 | 内置常见故障确定性分步剧本与长辈标准账户建议，不推荐第三方流氓清理与驱动捆绑工具 |
+| **新手应急、报错与防误删指引** | 遇到报错码、缺 DLL、打印机脱机或系统目录不知能否删除 | 内置报错码速查（`0xc000007b`、`0x80070005`、缺 DLL、常见蓝屏）、日常应急步骤与系统目录防误删百科（`Windows.old`、`hiberfil.sys`、`AppData` 等），零模型也能离线秒回 |
 | **硬件五档匹配与模型托管** | 不知道自己电脑能跑多大本地模型，配环境门槛高 | 扣除驱动预留后按真实可用显存 / 内存自动划五档；支持一键断点续传下载魔搭镜像或导入本地 `.gguf`，内置 Vulkan `llama-server` 自动托管启停 |
 
 ---
@@ -196,7 +196,7 @@ local-ai-helper-tauri/
 **环境要求**：Windows 10 / 11 (x64)、Rust 工具链（1.77.2+）、Tauri CLI 2.x、Node.js（用于重新生成白名单数据与前端模块自测）。打包内置推理引擎前需将 Vulkan 版 `llama-server.exe` 及依赖 DLL 放入 `assets/runtime/`。
 
 ```powershell
-# 1. 运行 Rust 单元测试（61 项通过，1 项联网烟雾测试默认忽略）
+# 1. 运行 Rust 单元测试（64 项通过，1 项联网烟雾测试默认忽略）
 cargo test --manifest-path src-tauri\Cargo.toml
 
 # 2. 更新官网白名单生成文件（修改 assets/official.yaml 后执行）
@@ -224,6 +224,7 @@ cargo tauri build --bundles nsis
 
 ## 版本记录
 
+- **[`v0.2.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v0.2.0)**：新增开机自启动、硬盘 SMART 健康与电池损耗 3 项只读体检；大幅扩充打印机驱动、品牌电脑官网、输入法、网盘、效率与学术工具正版官网库；新增 25 类常见报错码、应急排查与系统目录防误删离线指南；四步安全安装扩充至 5 款（新增火绒安全、Everything、微信）；同步升级为 GNU AGPL-3.0 协议。
 - **[`v0.1.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v0.1.0)**：首个公开发行版，包含只读硬件与五项卡顿体检、内置官网白名单与拼写容错、四步安全安装编排、受控 Agent 权限制动、四档分级联网检索、大字模式与流式中断，以及兼容 Windows PowerShell 5.1 的 NSIS 单文件中文安装包。
 
 > 本项目仍在早期持续迭代中，欢迎在 [Issues](https://github.com/SparkforDream/local-ai-helper-tauri/issues) 中反馈问题、补充常见软件官网或提出改进建议。

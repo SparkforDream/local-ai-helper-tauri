@@ -66,6 +66,22 @@ pub fn capabilities() -> Vec<Capability> {
             risk: Risk::ReadOnly,
             returns: "数组，每项含 letter / totalBytes / freeBytes",
         },
+        Capability {
+            id: "hw.disk_health",
+            desc: "只读检测物理硬盘的健康状态、介质类型（SSD/HDD）、接口与可用温度/损耗指标",
+            when: "用户问「硬盘健康吗」「硬盘是不是快坏了」「硬盘温度高不高」「有没有坏道」",
+            params: vec![],
+            risk: Risk::ReadOnly,
+            returns: "对象：overall / disks / summary",
+        },
+        Capability {
+            id: "hw.battery",
+            desc: "只读检测笔记本电池当前电量、供电状态、满充容量与健康损耗（台式机自动识别跳过）",
+            when: "用户问「电池健康度」「电池损耗多少」「续航怎么变短了」",
+            params: vec![],
+            risk: Risk::ReadOnly,
+            returns: "对象：present / isDesktop / chargePct / healthPct / wearPct / summary",
+        },
     ]
 }
 
@@ -355,6 +371,208 @@ pub fn disk(_: &Args) -> Result<Value, String> {
     Ok(json!(list))
 }
 
+/// 纯函数：根据 Get-PhysicalDisk + Get-StorageReliabilityCounter 原始数据评估硬盘健康。
+pub fn evaluate_disk_health(raw_disks: &[Value]) -> Value {
+    let mut disks = Vec::new();
+    let mut worst = "ok";
+
+    for d in raw_disks {
+        let name = d.get("name").and_then(|v| v.as_str()).unwrap_or("未知硬盘").trim();
+        let media = d.get("mediaType").and_then(|v| v.as_str()).unwrap_or("Unknown");
+        let bus = d.get("busType").and_then(|v| v.as_str()).unwrap_or("Unknown");
+        let health = d.get("health").and_then(|v| v.as_str()).unwrap_or("Unknown");
+        let status = d.get("status").and_then(|v| v.as_str()).unwrap_or("Unknown");
+        let size_bytes = d.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
+        let temp_c = d.get("temperatureC").and_then(|v| v.as_i64()).filter(|&t| t > 0 && t < 150);
+        let wear_pct = d.get("wearPct").and_then(|v| v.as_i64()).filter(|&w| (0..=100).contains(&w));
+        let read_err = d.get("readErrors").and_then(|v| v.as_i64());
+
+        let mut issues: Vec<String> = Vec::new();
+        let mut level = "ok";
+
+        let h_low = health.to_ascii_lowercase();
+        if h_low == "unhealthy" {
+            level = "danger";
+            issues.push("系统报告硬盘状态异常（Unhealthy），存在损坏风险".into());
+        } else if h_low == "warning" {
+            level = "warn";
+            issues.push("系统报告硬盘存在预警（Warning）".into());
+        }
+
+        if let Some(err) = read_err {
+            if err > 0 {
+                level = "danger";
+                issues.push(format!("检测到 {err} 次未纠正读取错误"));
+            }
+        }
+        if let Some(w) = wear_pct {
+            if w >= 90 {
+                level = "danger";
+                issues.push(format!("固态盘磨损度已达 {w}%，寿命接近尾声"));
+            } else if w >= 75 {
+                if level == "ok" {
+                    level = "warn";
+                }
+                issues.push(format!("固态盘磨损度 {w}%，建议养成定期备份习惯"));
+            }
+        }
+        if let Some(t) = temp_c {
+            if t >= 70 {
+                if level == "ok" {
+                    level = "warn";
+                }
+                issues.push(format!("当前温度 {t}°C 偏高，注意机箱/笔记本散热"));
+            }
+        }
+
+        if level == "danger" || (level == "warn" && worst == "ok") {
+            worst = level;
+        }
+
+        let advice = match level {
+            "danger" => "建议立刻把重要照片、文档备份到 U 盘或网盘，不要再继续高强度写入。",
+            "warn" => "目前还能正常使用，但建议定期备份重要资料并留意后续温度或卡顿。",
+            _ => "硬盘健康状态正常。",
+        };
+
+        disks.push(json!({
+            "name": name,
+            "mediaType": media,
+            "busType": bus,
+            "health": health,
+            "status": status,
+            "sizeBytes": size_bytes,
+            "temperatureC": temp_c,
+            "wearPct": wear_pct,
+            "readErrors": read_err,
+            "level": level,
+            "issues": issues,
+            "advice": advice,
+        }));
+    }
+
+    let summary = if disks.is_empty() {
+        "未读到物理硬盘健康信息，可能是系统存储服务受限。"
+    } else {
+        match worst {
+            "danger" => "发现硬盘存在严重健康风险，请优先备份重要资料。",
+            "warn" => "发现硬盘存在轻度预警项，建议关注并定期备份。",
+            _ => "所有物理硬盘健康状态均正常。",
+        }
+    };
+
+    json!({
+        "overall": worst,
+        "disks": disks,
+        "summary": summary,
+    })
+}
+
+pub fn disk_health(_: &Args) -> Result<Value, String> {
+    let ps = "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); \
+        $disks=@(); \
+        try { $pds=Get-PhysicalDisk -ErrorAction SilentlyContinue; \
+            foreach($d in $pds){ \
+                $temp=$null; $wear=$null; $err=$null; \
+                try { $rc=$d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; \
+                    if($rc){ $temp=$rc.Temperature; $wear=$rc.Wear; $err=$rc.ReadErrorsUncorrected } \
+                } catch {}; \
+                $disks += @{name=[string]$d.FriendlyName;mediaType=[string]$d.MediaType;busType=[string]$d.BusType;health=[string]$d.HealthStatus;status=[string]$d.OperationalStatus;sizeBytes=[int64]$d.Size;temperatureC=$temp;wearPct=$wear;readErrors=$err} \
+            } \
+        } catch {}; \
+        @{disks=$disks} | ConvertTo-Json -Depth 4 -Compress";
+
+    let raw = run_ps_inline(ps)?;
+    let list = match raw.get("disks") {
+        Some(Value::Array(arr)) => arr.clone(),
+        Some(v) if v.is_object() => vec![v.clone()],
+        _ => vec![],
+    };
+    Ok(evaluate_disk_health(&list))
+}
+
+/// 纯函数：根据 Win32_Battery + WMI 电池数据评估电池健康（台式机自动跳过）。
+pub fn evaluate_battery(raw: &Value) -> Value {
+    let present = raw.get("present").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !present {
+        return json!({
+            "present": false,
+            "isDesktop": true,
+            "summary": "当前设备未检测到电池（通常是台式机），无需检查电池损耗。",
+        });
+    }
+
+    let name = raw.get("name").and_then(|v| v.as_str()).unwrap_or("笔记本电池");
+    let charge_pct = raw.get("chargePct").and_then(|v| v.as_i64());
+    let status_code = raw.get("batteryStatus").and_then(|v| v.as_i64()).unwrap_or(0);
+    let power_state = match status_code {
+        1 => "正在使用电池供电（未插电）",
+        2 => "已接通电源",
+        3 => "已充满电",
+        4 | 5 => "电量偏低，建议插电",
+        6 | 7 | 8 | 9 => "正在充电",
+        _ => "状态未知",
+    };
+
+    let design_mwh = raw.get("designMwh").and_then(|v| v.as_i64()).filter(|&n| n > 0);
+    let full_mwh = raw.get("fullMwh").and_then(|v| v.as_i64()).filter(|&n| n > 0);
+    let cycle_count = raw.get("cycleCount").and_then(|v| v.as_i64()).filter(|&n| n > 0);
+
+    let (health_pct, wear_pct, grade, advice) = match (design_mwh, full_mwh) {
+        (Some(des), Some(full)) => {
+            let hp = ((full as f64 / des as f64) * 100.0).clamp(0.0, 100.0);
+            let hp_round = (hp * 10.0).round() / 10.0;
+            let wp_round = ((100.0 - hp_round) * 10.0).round() / 10.0;
+            if hp_round >= 80.0 {
+                (Some(hp_round), Some(wp_round), "good", "电池健康度良好，可正常使用。")
+            } else if hp_round >= 60.0 {
+                (Some(hp_round), Some(wp_round), "fair", "电池有一定自然损耗，不插电续航会比新机短一些，插电使用不受影响。")
+            } else {
+                (Some(hp_round), Some(wp_round), "worn", "电池损耗较明显，离电续航会显著下降；如经常外出携带，可联系品牌官方售后更换电池。")
+            }
+        }
+        _ => (
+            None,
+            None,
+            "partial",
+            "部分笔记本驱动限制普通权限读取出厂设计容量；如需查看完整出厂损耗，可在管理员终端运行 `powercfg /batteryreport` 生成系统官方电池报告。",
+        ),
+    };
+
+    json!({
+        "present": true,
+        "isDesktop": false,
+        "name": name,
+        "chargePct": charge_pct,
+        "powerState": power_state,
+        "designMwh": design_mwh,
+        "fullMwh": full_mwh,
+        "cycleCount": cycle_count,
+        "healthPct": health_pct,
+        "wearPct": wear_pct,
+        "grade": grade,
+        "summary": advice,
+    })
+}
+
+pub fn battery(_: &Args) -> Result<Value, String> {
+    let ps = "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); \
+        $b=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; \
+        if(-not $b){ @{present=$false} | ConvertTo-Json -Compress } \
+        else { \
+            $des=$null; $full=$null; $cyc=$null; \
+            if($b.DesignCapacity){ $des=[int64]$b.DesignCapacity }; \
+            if($b.FullChargeCapacity){ $full=[int64]$b.FullChargeCapacity }; \
+            try { $s=Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1; if($s -and $s.DesignedCapacity){ $des=[int64]$s.DesignedCapacity } } catch {}; \
+            try { $f=Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1; if($f -and $f.FullChargedCapacity){ $full=[int64]$f.FullChargedCapacity } } catch {}; \
+            try { $c=Get-CimInstance -Namespace root\\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1; if($c -and $c.CycleCount){ $cyc=[int64]$c.CycleCount } } catch {}; \
+            @{present=$true;name=[string]$b.Name;chargePct=$b.EstimatedChargeRemaining;batteryStatus=$b.BatteryStatus;designMwh=$des;fullMwh=$full;cycleCount=$cyc} | ConvertTo-Json -Compress \
+        }";
+
+    let raw = run_ps_inline(ps)?;
+    Ok(evaluate_battery(&raw))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,5 +605,57 @@ mod tests {
             "cpuBaseMhz": 2600,
         });
         assert!(evaluate_lag_findings(&good).is_empty());
+    }
+
+    #[test]
+    fn 硬盘健康评估分级正确() {
+        let healthy = evaluate_disk_health(&[json!({
+            "name": "WD SN560", "mediaType": "SSD", "busType": "NVMe",
+            "health": "Healthy", "status": "OK", "sizeBytes": 1024_i64,
+            "temperatureC": 42, "wearPct": 8, "readErrors": 0
+        })]);
+        assert_eq!(healthy["overall"], "ok");
+
+        let worn = evaluate_disk_health(&[json!({
+            "name": "Old SSD", "mediaType": "SSD", "busType": "SATA",
+            "health": "Warning", "status": "OK", "sizeBytes": 512_i64,
+            "temperatureC": 72, "wearPct": 80, "readErrors": 0
+        })]);
+        assert_eq!(worn["overall"], "warn");
+
+        let bad = evaluate_disk_health(&[json!({
+            "name": "Failing HDD", "mediaType": "HDD", "busType": "SATA",
+            "health": "Unhealthy", "status": "Degraded", "sizeBytes": 512_i64,
+            "temperatureC": 45, "wearPct": null, "readErrors": 3
+        })]);
+        assert_eq!(bad["overall"], "danger");
+    }
+
+    #[test]
+    fn 电池健康评估覆盖台式机与笔记本多档() {
+        let desktop = evaluate_battery(&json!({"present": false}));
+        assert_eq!(desktop["isDesktop"], true);
+
+        let good = evaluate_battery(&json!({
+            "present": true, "name": "BAT0", "chargePct": 85, "batteryStatus": 2,
+            "designMwh": 80000, "fullMwh": 72000, "cycleCount": 60
+        }));
+        assert_eq!(good["grade"], "good");
+        assert_eq!(good["healthPct"], 90.0);
+        assert_eq!(good["wearPct"], 10.0);
+
+        let worn = evaluate_battery(&json!({
+            "present": true, "name": "BAT0", "chargePct": 50, "batteryStatus": 1,
+            "designMwh": 60000, "fullMwh": 30000, "cycleCount": 520
+        }));
+        assert_eq!(worn["grade"], "worn");
+        assert_eq!(worn["healthPct"], 50.0);
+
+        let partial = evaluate_battery(&json!({
+            "present": true, "name": "R220358", "chargePct": 80, "batteryStatus": 2,
+            "designMwh": null, "fullMwh": 68004, "cycleCount": 0
+        }));
+        assert_eq!(partial["grade"], "partial");
+        assert_eq!(partial["isDesktop"], false);
     }
 }

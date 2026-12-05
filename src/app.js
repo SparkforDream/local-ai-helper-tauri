@@ -926,11 +926,11 @@ function buildHardwareSummary() {
 
 const QUICK_PROMPTS = [
   { t: '查电脑为什么卡', d: '五项硬指标实测 + 最占内存程序', q: '我电脑最近好卡，帮我体检一下' },
+  { t: '查开机自启慢', d: '只读列出开机启动项，揪出拖慢开机的程序', q: '帮我查一下哪些软件开机自启，开机好慢' },
+  { t: '查硬盘与电池健康', d: '只读检测硬盘 SMART 健康状态与状态预警', q: '帮我查一下硬盘健不健康' },
   { t: 'C 盘满了找大项', d: '扫描非系统大文件夹 + 安全迁移步骤', q: 'C 盘爆满了，帮我看看什么最占空间' },
-  { t: '找正版官网防假站', d: '28 款实测官网直达，避开高速下载器', q: '解压软件去哪下' },
-  { t: '测一下网通不通', d: '检测网关、DNS 与外网连通延迟', q: '帮我测一下现在网通不通' },
-  { t: '蓝屏 / 没声音急救', d: '按步骤排查，不用乱装万能驱动', q: '电脑突然蓝屏了怎么办' },
-  { t: '清理弹窗与流氓软件', d: '关自启、系统查杀与无残留卸载', q: '右下角老弹广告和流氓软件怎么彻底清干净' },
+  { t: '找正版官网防假站', d: '内置实测官网与驱动入口，避开高速下载器', q: '解压软件去哪下' },
+  { t: '报错码 / 故障急救', d: '0xc000007b、缺 DLL、打印机脱机与蓝屏排查', q: '打开软件提示0xc000007b怎么办' },
 ];
 
 function buildQuickGridHtml() {
@@ -1794,6 +1794,16 @@ async function answerQuestion(q, streamId) {
   const netRes = await answerNetCheck(q);
   if (netRes) return netRes;
 
+  // ── 2.05 开机自启 / 硬盘健康 / 电池损耗（只读实测）──
+  const startupRes = await answerStartupList(q);
+  if (startupRes) return startupRes;
+
+  const diskHealthRes = await answerDiskHealth(q);
+  if (diskHealthRes) return diskHealthRes;
+
+  const batteryRes = await answerBattery(q);
+  if (batteryRes) return batteryRes;
+
   // ── 2.1 目录大项排查（fs.biggest）────────
   const bigDir = await answerBiggestDir(q);
   if (bigDir) return bigDir;
@@ -1835,6 +1845,18 @@ async function answerQuestion(q, streamId) {
         }
         if (tr.intent === 'net_check') {
           const routed = await answerNetCheck(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'startup_list') {
+          const routed = await answerStartupList(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'disk_health') {
+          const routed = await answerDiskHealth(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'battery_health') {
+          const routed = await answerBattery(q, true);
           if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
         }
         if (tr.intent === 'hw_overview') {
@@ -1922,6 +1944,118 @@ async function answerNetCheck(q, forced = false) {
     lines.push('', NET_OFFLINE_TIPS);
   }
   return { text: lines.join('\n'), meta: '网络 · 实测' };
+}
+
+// ── 开机自启清单（只读，调用 Rust sys.startup_list）──
+async function answerStartupList(q, forced = false) {
+  const t = q.toLowerCase();
+  const asks =
+    forced ||
+    /(开机自启|开机启动项|开机.*(慢|久|卡)|哪些.*开机.*启动|怎么关.*开机|关闭开机启动|自启项)/.test(t);
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('sys.startup_list', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text:
+        '浏览器预览里没法读取本机开机启动项，请在桌面应用里查看。\n\n' +
+        '手动查看方法：按 `Ctrl + Shift + Esc` 打开任务管理器 → 切到「启动应用」，右键不需要开机自启的第三方软件选「禁用」。',
+      meta: '开机自启 · 预览',
+    };
+  }
+  const d = res.data;
+  const items = Array.isArray(d.items) ? d.items : [];
+  if (!items.length) {
+    return { text: '当前没有查到用户级或系统级开机自启项。', meta: '开机自启 · 实测' };
+  }
+  const heavy = items.filter((i) => i.category === 'heavy');
+  const other = items.filter((i) => i.category === 'other');
+  const sys = items.filter((i) => i.category === 'system');
+  const lines = [`一共查到 ${items.length} 个开机自启项（只读扫描，未改动任何设置）：`];
+  if (heavy.length) {
+    lines.push('', `建议优先关掉的第三方程序（${heavy.length} 个）：`);
+    for (const it of heavy.slice(0, 12)) {
+      lines.push(`· ${it.name}`);
+    }
+  }
+  if (other.length) {
+    lines.push('', `其他第三方自启项（${other.length} 个，平时不用的可禁用）：`);
+    for (const it of other.slice(0, 8)) {
+      lines.push(`· ${it.name}`);
+    }
+  }
+  if (sys.length) {
+    lines.push('', `系统或驱动基础项（${sys.length} 个，保持启用不要关）：${sys.map((i) => i.name).join('、')}`);
+  }
+  lines.push('', d.guidance || '按 Ctrl + Shift + Esc 打开任务管理器 →「启动应用」手动禁用即可。');
+  return { text: lines.join('\n'), meta: `开机自启 · ${items.length} 项` };
+}
+
+// ── 硬盘健康体检（只读，调用 Rust hw.disk_health）──
+async function answerDiskHealth(q, forced = false) {
+  const t = q.toLowerCase();
+  const asks =
+    forced ||
+    /(硬盘|固态|机械盘|ssd|hdd).{0,10}(健康|坏道|寿命|老化|损耗|快坏了|温度|smart|体检)/.test(t);
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('hw.disk_health', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取真实硬盘健康状态，请在桌面应用里检测。',
+      meta: '硬盘健康 · 预览',
+    };
+  }
+  const d = res.data;
+  const disks = Array.isArray(d.disks) ? d.disks : [];
+  const lines = [d.summary || '硬盘健康检测完成。'];
+  for (const dk of disks) {
+    const gb = dk.sizeBytes ? `${(dk.sizeBytes / 1e9).toFixed(0)} GB` : '';
+    const extra = [];
+    if (dk.temperatureC != null) extra.push(`温度 ${dk.temperatureC}°C`);
+    if (dk.wearPct != null) extra.push(`磨损度 ${dk.wearPct}%`);
+    if (dk.readErrors != null) extra.push(`读取错误 ${dk.readErrors}`);
+    const extraTxt = extra.length ? ` · ${extra.join(' · ')}` : '';
+    lines.push('', `· ${dk.name}（${dk.mediaType} / ${dk.busType}${gb ? ' / ' + gb : ''}）`);
+    lines.push(`  健康状态：${dk.health}（${dk.status}）${extraTxt}`);
+    if (Array.isArray(dk.issues) && dk.issues.length) {
+      for (const iss of dk.issues) lines.push(`  ⚠ ${iss}`);
+    }
+    lines.push(`  建议：${dk.advice}`);
+  }
+  return { text: lines.join('\n'), meta: '硬盘健康 · 实测' };
+}
+
+// ── 笔记本电池损耗检测（只读，调用 Rust hw.battery）──
+async function answerBattery(q, forced = false) {
+  const t = q.toLowerCase();
+  const asks =
+    forced ||
+    /(电池).{0,10}(健康|损耗|寿命|容量|循环|老化|掉电|续航|还能用多久|怎么样)|续航.*(变短|掉得快)/.test(t);
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('hw.battery', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取真实电池信息，请在桌面应用里检测。',
+      meta: '电池健康 · 预览',
+    };
+  }
+  const d = res.data;
+  if (!d.present || d.isDesktop) {
+    return {
+      text: d.summary || '当前设备未检测到电池（通常是台式机），无需检查电池损耗。',
+      meta: '电池健康 · 台式机',
+    };
+  }
+  const lines = [`电池 ${d.name || ''} 检测结果：`];
+  if (d.chargePct != null) lines.push(`· 当前电量：${d.chargePct}%（${d.powerState || ''}）`);
+  if (d.designMwh != null) lines.push(`· 出厂设计容量：${(d.designMwh / 1000).toFixed(1)} Wh`);
+  if (d.fullMwh != null) lines.push(`· 当前满充容量：${(d.fullMwh / 1000).toFixed(1)} Wh`);
+  if (d.healthPct != null) lines.push(`· 电池健康度：${d.healthPct}%（已损耗 ${d.wearPct}%）`);
+  if (d.cycleCount != null) lines.push(`· 充电循环次数：${d.cycleCount} 次`);
+  lines.push('', d.summary || '');
+  return { text: lines.join('\n'), meta: '电池健康 · 实测' };
 }
 
 // ── 目录大项排查（调用 Rust fs.biggest）──────
@@ -2104,13 +2238,18 @@ const INSTALL_CUES = ['装', '安装', '下个', '帮我弄', '帮我搞'];
 const INSTALLABLE = [
   { id: 'steam', name: 'Steam', keys: ['steam', 'staem', '蒸汽'] },
   { id: '7zip', name: '7-Zip', keys: ['7zip', '7-zip', '7z', '七压'] },
+  { id: 'huorong', name: '火绒安全', keys: ['火绒', '火荣', 'huorong'] },
+  { id: 'everything', name: 'Everything', keys: ['everything'] },
+  { id: 'wechat', name: '微信 PC 版', keys: ['微信', 'wechat', 'weixin'], exclude: ['输入法', '拼音'] },
 ];
 
 function detectInstallIntent(q) {
   const t = q.toLowerCase();
   if (!INSTALL_CUES.some((c) => t.includes(c))) return null;
 
-  const hit = INSTALLABLE.find((k) => k.keys.some((key) => t.includes(key)));
+  const hit = INSTALLABLE.find(
+    (k) => k.keys.some((key) => t.includes(key)) && !(k.exclude && k.exclude.some((ex) => t.includes(ex))),
+  );
   return hit || null;
 }
 
@@ -2124,7 +2263,13 @@ function detectInstallMiss(q) {
   if (!INSTALL_CUES.some((c) => t.includes(c))) return null;
 
   // 已经在 INSTALLABLE 里的不算 miss
-  if (INSTALLABLE.some((k) => k.keys.some((key) => t.includes(key)))) return null;
+  if (
+    INSTALLABLE.some(
+      (k) => k.keys.some((key) => t.includes(key)) && !(k.exclude && k.exclude.some((ex) => t.includes(ex))),
+    )
+  ) {
+    return null;
+  }
 
   // 看看官网库里有没有它
   const r = handle(q);
@@ -2133,7 +2278,7 @@ function detectInstallMiss(q) {
       text:
         `${r.answer}\n\n` +
         '我没法替你自动装这个，只能给地址。\n' +
-        '现在能自动装的只有 Steam 和 7-Zip。',
+        '目前支持自动安全安装的有：Steam、7-Zip、火绒安全、Everything、微信 PC 版。',
       meta: `官网库 · ${r.meta.id || '有地址无配方'}`,
     };
   }
@@ -2248,7 +2393,7 @@ function answerHardware(q) {
 // 软件信息
 // ══════════════════════════════════════════════
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 
 function renderInfo() {
   $('info-version').textContent = `v${APP_VERSION}`;

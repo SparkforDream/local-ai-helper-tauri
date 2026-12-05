@@ -41,6 +41,9 @@ pub fn locate(recipe_id: &str) -> Option<Found> {
     match recipe_id {
         "steam" => locate_steam(),
         "7zip" => locate_7zip(),
+        "huorong" => locate_huorong(),
+        "everything" => locate_everything(),
+        "wechat" => locate_wechat(),
         _ => None,
     }
 }
@@ -89,6 +92,84 @@ fn locate_7zip() -> Option<Found> {
         }
     }
     scan_drives("7zFM.exe", 4)
+}
+
+fn locate_huorong() -> Option<Found> {
+    if let Some(p) = reg_string(r"HKLM\SOFTWARE\Huorong\Sysdiag", "InstallPath") {
+        let dir = PathBuf::from(p.replace('/', "\\"));
+        let exe = dir.join("bin").join("HipsMain.exe");
+        if exe.exists() {
+            return Some(Found { exe, source: "注册表", dir });
+        }
+    }
+    for base in common_roots() {
+        for rel in [
+            "Huorong\\Sysdiag",
+            "Program Files\\Huorong\\Sysdiag",
+            "Program Files (x86)\\Huorong\\Sysdiag",
+        ] {
+            let dir = base.join(rel);
+            let exe = dir.join("bin").join("HipsMain.exe");
+            if exe.exists() {
+                return Some(Found { exe, source: "常见路径", dir });
+            }
+        }
+    }
+    scan_drives("HipsMain.exe", 4)
+}
+
+fn locate_everything() -> Option<Found> {
+    if let Some(p) = reg_string(r"HKLM\SOFTWARE\voidtools\Everything", "InstallPath") {
+        let dir = PathBuf::from(p.replace('/', "\\"));
+        let exe = dir.join("Everything.exe");
+        if exe.exists() {
+            return Some(Found { exe, source: "注册表", dir });
+        }
+    }
+    for base in common_roots() {
+        for rel in ["Everything", "Program Files\\Everything", "Program Files (x86)\\Everything"] {
+            let dir = base.join(rel);
+            let exe = dir.join("Everything.exe");
+            if exe.exists() {
+                return Some(Found { exe, source: "常见路径", dir });
+            }
+        }
+    }
+    scan_drives("Everything.exe", 4)
+}
+
+fn locate_wechat() -> Option<Found> {
+    for (reg_path, val_name, exe_name) in [
+        (r"HKCU\Software\Tencent\Weixin", "InstallPath", "Weixin.exe"),
+        (r"HKCU\Software\Tencent\WeChat", "InstallPath", "WeChat.exe"),
+        (r"HKLM\SOFTWARE\WOW6432Node\Tencent\WeChat", "InstallPath", "WeChat.exe"),
+    ] {
+        if let Some(p) = reg_string(reg_path, val_name) {
+            let dir = PathBuf::from(p.replace('/', "\\"));
+            let exe = dir.join(exe_name);
+            if exe.exists() {
+                return Some(Found { exe, source: "注册表", dir });
+            }
+        }
+    }
+    for base in common_roots() {
+        for (rel, exe_name) in [
+            ("Tencent\\Weixin", "Weixin.exe"),
+            ("Program Files\\Tencent\\Weixin", "Weixin.exe"),
+            ("Tencent\\WeChat", "WeChat.exe"),
+            ("Program Files\\Tencent\\WeChat", "WeChat.exe"),
+            ("Program Files (x86)\\Tencent\\WeChat", "WeChat.exe"),
+            ("Weixin", "Weixin.exe"),
+            ("WeChat", "WeChat.exe"),
+        ] {
+            let dir = base.join(rel);
+            let exe = dir.join(exe_name);
+            if exe.exists() {
+                return Some(Found { exe, source: "常见路径", dir });
+            }
+        }
+    }
+    scan_drives("Weixin.exe", 4).or_else(|| scan_drives("WeChat.exe", 4))
 }
 
 // ─────────────────────────────────────────── 工具
@@ -142,6 +223,9 @@ pub fn expected_processes(recipe_id: &str) -> &'static [&'static str] {
     match recipe_id {
         "steam" => &["steam", "steamwebhelper"],
         "7zip" => &["7zFM"],
+        "huorong" => &["HipsMain", "HipsTray", "HipsDaemon"],
+        "everything" => &["Everything"],
+        "wechat" => &["Weixin", "WeChat"],
         _ => &[],
     }
 }

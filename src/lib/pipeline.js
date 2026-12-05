@@ -69,13 +69,80 @@ const SOFT_CATEGORY = [
     lead: '仅限家人或熟人协助时使用，绝不把设备识别码发给陌生人或所谓客服：',
   },
   {
-    keys: ['硬件检测工具', '硬件检测软件', '测温度软件'],
-    picks: ['tbtool'],
-    lead: '查硬件、测温度常用这款工具合集：',
+    keys: ['硬件检测工具', '硬件检测软件', '测温度软件', '硬盘检测软件'],
+    picks: ['tbtool', 'crystaldiskinfo'],
+    lead: '查硬件、测温度和硬盘健康常用这两款免费工具：',
   },
-  { keys: ['输入法'], picks: [] },
-  { keys: ['截图工具', '截图软件', '截图程序'], picks: [] },
-  { keys: ['驱动'], picks: ['driver-nvidia', 'driver-amd'] },
+  {
+    keys: ['输入法', '打字软件'],
+    picks: ['wetype', 'sogou-ime'],
+    lead: '常见中文输入法官网（清静无广优先微信输入法）：',
+  },
+  {
+    keys: ['截图工具', '截图软件', '截图程序', '长截图软件'],
+    picks: ['snipaste', 'pixpin'],
+    lead: '免费无广告的截图与贴图工具：',
+  },
+  {
+    keys: ['打印机驱动'],
+    picks: ['hp-driver', 'canon-driver', 'epson-driver'],
+    lead: '按打印机品牌进官方支持页输入型号下载（免费，别用第三方驱动软件）：',
+  },
+  {
+    keys: ['电脑驱动', '笔记本驱动', '主板驱动', '声卡驱动', '网卡驱动'],
+    picks: ['lenovo-driver', 'asus-driver', 'hp-driver', 'huawei-driver', 'driver-intel'],
+    lead: '按电脑或硬件品牌去官网按机身型号下原厂驱动：',
+  },
+  {
+    keys: ['驱动'],
+    picks: ['driver-nvidia', 'driver-amd', 'driver-intel'],
+    lead: '显卡与芯片组驱动只走硬件厂商官网，不用第三方驱动管家：',
+  },
+  {
+    keys: ['音乐软件', '听歌软件'],
+    picks: ['netease-music', 'qq-music'],
+    lead: '常见正版音乐客户端官网：',
+  },
+  {
+    keys: ['网盘', '云盘'],
+    picks: ['baidu-netdisk', 'quark-pan', 'aliyun-drive'],
+    lead: '常见正版网盘官网：',
+  },
+  {
+    keys: ['下载器', '下载工具', '下载软件'],
+    picks: ['motrix', 'thunder', 'idm'],
+    lead: '免费无广优先 Motrix，其他按需走官网：',
+  },
+  {
+    keys: ['传文件软件', '手机传电脑软件', '局域网传文件'],
+    picks: ['localsend'],
+    lead: '同一 Wi-Fi 下手机与电脑高速互传推荐开源免费的 LocalSend：',
+  },
+  {
+    keys: ['启动盘工具', '做启动盘软件', '系统盘制作'],
+    picks: ['rufus', 'ventoy', 'ms-windows'],
+    lead: '制作纯净 Windows 安装盘只用微软官方镜像 + 开源写盘工具：',
+  },
+  {
+    keys: ['磁盘分析', '看磁盘占用', '空间分析工具'],
+    picks: ['spacesniffer'],
+    lead: '直观查看硬盘大文件分布可用免费的 SpaceSniffer：',
+  },
+  {
+    keys: ['词典软件', '翻译软件'],
+    picks: ['eudic', 'youdao'],
+    lead: '常见查词与翻译工具官网：',
+  },
+  {
+    keys: ['笔记软件', '思维导图软件'],
+    picks: ['notion', 'typora', 'xmind'],
+    lead: '常见笔记与思维导图官网：',
+  },
+  {
+    keys: ['文献管理软件', '论文软件'],
+    picks: ['zotero', 'cajviewer'],
+    lead: '写论文与读文献常用正版工具：',
+  },
 ];
 
 // ── 国内实测直连超时的软件：不硬塞打不开的链接，直接给微软商店/系统自带替代 ──

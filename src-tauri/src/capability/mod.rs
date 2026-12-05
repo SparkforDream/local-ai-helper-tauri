@@ -232,6 +232,8 @@ pub fn execute(id: &str, raw: serde_json::Value) -> Outcome {
         "hw.mem" => hw::mem(&args),
         "hw.gpu" => hw::gpu(&args),
         "hw.disk" => hw::disk(&args),
+        "hw.disk_health" => hw::disk_health(&args),
+        "hw.battery" => hw::battery(&args),
         // 进程
         "proc.top" => proc::top(&args),
         "proc.list" => proc::list(&args),
@@ -244,6 +246,7 @@ pub fn execute(id: &str, raw: serde_json::Value) -> Outcome {
         // 网络与系统面板
         "net.check" => net::check(&args),
         "sys.open" => sys::open(&args),
+        "sys.startup_list" => sys::startup_list(&args),
         // 四步配方
         "recipe.list" => recipe::list(&args),
         "recipe.step1_download" => recipe::step1_download(&args),
@@ -392,7 +395,6 @@ mod tests {
 
     #[test]
     fn live_flow_walkthrough() {
-        use serde_json::json;
         // 场景一：Steam 已经装了 —— 应该直接告知，不给下载按钮
         println!("══ 场景一：用户说「帮我装 Steam」（实际已装）══");
         let s = flow::start("steam");
