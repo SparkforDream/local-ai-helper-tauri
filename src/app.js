@@ -5,6 +5,7 @@ import { scamGuard, guideAnswer, C_DRIVE_TIPS, NET_OFFLINE_TIPS } from './lib/gu
 import { socialAnswer } from './lib/social.js';
 import { delayFor, sleep } from './lib/delay.js';
 import { escapeHtml, renderRichText } from './lib/format.js';
+import { explainApiError, sanitizeUserPaths, formatHelpCardText, matchV03Intent } from './lib/care.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -72,7 +73,7 @@ const API_PRESETS = {
   openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
 };
 
-const INITIAL_GREETING = '有什么想问的直接说。卡顿体检、C 盘占满、找正版官网、蓝屏/没声音急救都能直接查；涉及新建或删除空文件夹的操作，默认会先弹窗问你确认。';
+const INITIAL_GREETING = '有什么想问的直接说。C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网和报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。';
 
 // ══════════════════════════════════════════════
 // 导航
@@ -123,6 +124,33 @@ $('btn-home-diag').onclick = () => {
   goto('chat');
   sendText('我电脑最近好卡，帮我体检一下');
 };
+$('btn-home-help-card').onclick = () => copyDesensitizedHelpCard($('btn-home-help-card'));
+$('btn-chat-help-card').onclick = () => copyDesensitizedHelpCard($('btn-chat-help-card'));
+$('btn-elder-help-card').onclick = () => copyDesensitizedHelpCard($('btn-elder-help-card'));
+$('btn-exit-elder').onclick = () => applyElderMode(false);
+document.querySelectorAll('#elder-home-grid [data-elder-q]').forEach((btn) => {
+  btn.onclick = () => {
+    goto('chat');
+    sendText(btn.dataset.elderQ);
+  };
+});
+
+function jumpToCloudPreset(presetKey) {
+  const p = API_PRESETS[presetKey];
+  goto('settings');
+  applyLlmModeUI('custom');
+  if (p) {
+    $('llm-custom-url').value = p.baseUrl;
+    $('llm-custom-model').value = p.model;
+    document.querySelectorAll('#api-preset-row [data-preset]').forEach((x) =>
+      x.classList.toggle('on', x.dataset.preset === presetKey));
+    setLlmStatus(`已一键填入 ${p.name} 接口地址与模型名，贴上你的 API Key 后点「测试连接」和「保存设置」即可使用。`, 'ok');
+  }
+  setTimeout(() => $('llm-custom-key')?.focus(), 80);
+}
+$('btn-cloud-zhipu').onclick = () => jumpToCloudPreset('zhipu');
+$('btn-cloud-siliconflow').onclick = () => jumpToCloudPreset('siliconflow');
+$('btn-cloud-deepseek').onclick = () => jumpToCloudPreset('deepseek');
 $('btn-tier-source').onclick = () => {
   goto('settings');
   const adv = $('settings-advanced');
@@ -158,6 +186,8 @@ $('btn-tier-import').onclick = async () => {
 
 const THEME_KEY = 'theme';
 const FONT_KEY = 'fontSize';
+const ELDER_KEY = 'elderMode';
+let ELDER_MODE = false;
 
 function applyTheme(name) {
   const theme = name === 'dark' ? 'dark' : 'light';
@@ -175,19 +205,34 @@ function applyFontScale(scale) {
   try { localStorage.setItem(FONT_KEY, val); } catch {}
 }
 
+function applyElderMode(on) {
+  ELDER_MODE = !!on;
+  document.documentElement.setAttribute('data-elder', ELDER_MODE ? 'on' : 'off');
+  document.querySelectorAll('#elder-switch button').forEach((b) =>
+    b.classList.toggle('on', b.dataset.elderVal === (ELDER_MODE ? 'on' : 'off')));
+  try { localStorage.setItem(ELDER_KEY, ELDER_MODE ? 'on' : 'off'); } catch {}
+  if (PROFILE && VERDICT) renderHome();
+}
+
 function initTheme() {
   let saved = null;
   let savedFont = null;
+  let savedElder = null;
   try { saved = localStorage.getItem(THEME_KEY); } catch {}
   try { savedFont = localStorage.getItem(FONT_KEY); } catch {}
+  try { savedElder = localStorage.getItem(ELDER_KEY); } catch {}
   applyTheme(saved || 'light');       // 默认浅色
   applyFontScale(savedFont || 'normal');
+  applyElderMode(savedElder === 'on');
 
   document.querySelectorAll('#theme-switch button').forEach((b) => {
     b.onclick = () => applyTheme(b.dataset.themeVal);
   });
   document.querySelectorAll('#font-switch button').forEach((b) => {
     b.onclick = () => applyFontScale(b.dataset.fontVal);
+  });
+  document.querySelectorAll('#elder-switch button').forEach((b) => {
+    b.onclick = () => applyElderMode(b.dataset.elderVal === 'on');
   });
 }
 
@@ -342,10 +387,10 @@ async function initLlmSettings() {
       if (res && res.ok) {
         setLlmStatus(res.message || '连接正常。', 'ok');
       } else {
-        setLlmStatus((res && res.error) || '连接失败。', 'err');
+        setLlmStatus(explainApiError(res && res.error), 'err');
       }
     } catch (e) {
-      setLlmStatus(`测试失败：${e.message || e}`, 'err');
+      setLlmStatus(`测试失败：${explainApiError(e.message || e)}`, 'err');
     } finally {
       $('btn-llm-test').disabled = LLM_DRAFT_MODE === 'off';
     }
@@ -397,10 +442,20 @@ async function collect() {
 
 function renderHome() {
   $('home-loading').hidden = true;
-  $('home-body').hidden = false;
+  $('home-body').hidden = ELDER_MODE;
+  const elderBox = $('home-elder');
+  if (elderBox) elderBox.hidden = !ELDER_MODE;
 
   $('hero-title').innerHTML = VERDICT.title;
   $('hero-line').textContent = VERDICT.line;
+
+  const elderSub = $('elder-home-summary');
+  if (elderSub && PROFILE) {
+    const ram = Math.round((PROFILE.memory?.totalBytes || 0) / GB);
+    const c = (PROFILE.disks || []).find((d) => /^c:?$/i.test(d.letter || '')) || PROFILE.disks?.[0];
+    const cFree = c ? Math.round((c.freeBytes || 0) / GB) : null;
+    elderSub.textContent = `当前电脑：内存 ${ram} GB${cFree != null ? ` · C 盘剩余约 ${cFree} GB` : ''}。所有体检均为只读查看，点一下就能出结果。`;
+  }
 
   const isMinimal = VERDICT.tier === 'minimal';
   $('btn-start').textContent = isMinimal ? '看网页版怎么开' : '选模型';
@@ -925,12 +980,12 @@ function buildHardwareSummary() {
 // ══════════════════════════════════════════════
 
 const QUICK_PROMPTS = [
-  { t: '查电脑为什么卡', d: '五项硬指标实测 + 最占内存程序', q: '我电脑最近好卡，帮我体检一下' },
-  { t: '查开机自启慢', d: '只读列出开机启动项，揪出拖慢开机的程序', q: '帮我查一下哪些软件开机自启，开机好慢' },
-  { t: '查硬盘与电池健康', d: '只读检测硬盘 SMART 健康状态与状态预警', q: '帮我查一下硬盘健不健康' },
-  { t: 'C 盘满了找大项', d: '扫描非系统大文件夹 + 安全迁移步骤', q: 'C 盘爆满了，帮我看看什么最占空间' },
+  { t: 'C 盘安全瘦身算账', d: '只读测算微信缓存、休眠与旧系统可腾出空间', q: '帮我算算 C 盘能安全清理多少空间' },
+  { t: '查弹窗与流氓软件', d: '扫描已装全家桶与计划任务弹窗源头', q: '电脑老弹广告，帮我查查有没有流氓全家桶' },
+  { t: 'BitLocker 防锁盘预警', d: '免管理员检查 C 盘是否偷偷加密，防丢资料', q: '帮我查下这台电脑有没有开 BitLocker 设备加密' },
+  { t: '查电脑为什么卡', d: '五项硬指标实测 + 最占内存与开机自启', q: '我电脑最近好卡，帮我体检一下' },
   { t: '找正版官网防假站', d: '内置实测官网与驱动入口，避开高速下载器', q: '解压软件去哪下' },
-  { t: '报错码 / 故障急救', d: '0xc000007b、缺 DLL、打印机脱机与蓝屏排查', q: '打开软件提示0xc000007b怎么办' },
+  { t: '报错码 / 故障急救', d: '0xc000007b、缺 DLL、BitLocker 与防误删速查', q: '打开软件提示0xc000007b怎么办' },
 ];
 
 function buildQuickGridHtml() {
@@ -1710,6 +1765,30 @@ function addMsg(who, text, meta, ms, actions, thinking = '', sources = null) {
 // ══════════════════════════════════════════════
 
 async function onFlowAction(actionId, btnEl) {
+  if (actionId && actionId.startsWith('sys_open:')) {
+    const target = actionId.slice('sys_open:'.length);
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await api.capabilityCall('sys.open', { target });
+      if (btnEl) {
+        flashCopied(btnEl, res && res.ok ? '已打开' : '请在桌面端打开');
+        btnEl.disabled = false;
+      }
+    } catch {
+      if (btnEl) btnEl.disabled = false;
+    }
+    return;
+  }
+  if (actionId && actionId.startsWith('open_url:')) {
+    const url = actionId.slice('open_url:'.length);
+    await api.openExternal(url);
+    if (btnEl) flashCopied(btnEl, '已用浏览器打开');
+    return;
+  }
+  if (actionId === 'copy_help_card') {
+    await copyDesensitizedHelpCard(btnEl);
+    return;
+  }
   if (!ACTIVE_FLOW) {
     addMsg('bot', '流程已经结束了。要重新开始的话，再说一遍「帮我装 XXX」。', '流程');
     return;
@@ -1794,6 +1873,20 @@ async function answerQuestion(q, streamId) {
   const netRes = await answerNetCheck(q);
   if (netRes) return netRes;
 
+  // ── 2.02 一键生成脱敏远程求助卡 ───────────
+  const helpCardRes = await answerHelpCard(q);
+  if (helpCardRes) return helpCardRes;
+
+  // ── 2.04 v0.3.0 新体检：C 盘安全瘦身算账 / 流氓弹窗溯源 / BitLocker 预警 ──
+  const cAuditRes = await answerCDriveAudit(q);
+  if (cAuditRes) return cAuditRes;
+
+  const bloatRes = await answerBloatAudit(q);
+  if (bloatRes) return bloatRes;
+
+  const bitlockerRes = await answerBitlockerCheck(q);
+  if (bitlockerRes) return bitlockerRes;
+
   // ── 2.05 开机自启 / 硬盘健康 / 电池损耗（只读实测）──
   const startupRes = await answerStartupList(q);
   if (startupRes) return startupRes;
@@ -1841,6 +1934,18 @@ async function answerQuestion(q, streamId) {
         }
         if (tr.intent === 'disk_biggest') {
           const routed = await answerBiggestDir(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'c_drive_audit') {
+          const routed = await answerCDriveAudit(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'bloat_audit') {
+          const routed = await answerBloatAudit(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'bitlocker_check') {
+          const routed = await answerBitlockerCheck(q, true);
           if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
         }
         if (tr.intent === 'net_check') {
@@ -1897,7 +2002,7 @@ async function answerQuestion(q, streamId) {
       };
     }
     return {
-      text: `模型暂时连不上：${(res && res.error) || '未知错误'}\n\n可以点右上角「模型设置」检查地址或先切回纯规则模式。`,
+      text: `模型暂时连不上：${explainApiError(res && res.error)}\n\n可以点右上角「模型设置」检查配置，或先切回纯规则模式继续使用内置体检。`,
       meta: '模型连接失败',
     };
   }
@@ -1907,10 +2012,10 @@ async function answerQuestion(q, streamId) {
     text:
       '这个我判断不了，不想瞎猜。\n\n' +
       '我现在不用模型也能直接帮的是：\n' +
-      '· 帮你装软件（Steam、7-Zip 现在支持）\n' +
-      '· 找软件官网和下载地址（含常见假站提醒）\n' +
-      '· 看你这台机器的配置、卡顿体检、C 盘大项与测网\n' +
-      '· 常见急救与避坑（蓝屏、没声音、弹窗清理、反诈提醒）\n\n' +
+      '· 帮你安全装软件（7-Zip、Steam、火绒安全、Everything、微信）\n' +
+      '· C 盘安全瘦身算账、查流氓弹窗全家桶、查 BitLocker 防锁盘\n' +
+      '· 找正版软件与驱动官网（含拼写容错与避坑提醒）\n' +
+      '· 硬件体检、开机自启、硬盘/电池健康、报错码速查与防误删\n\n' +
       '如果要聊别的，可以点右上角「模型设置」接本地模型或自定义 OpenAI API。',
     meta: '超出范围',
   };
@@ -2056,6 +2161,163 @@ async function answerBattery(q, forced = false) {
   if (d.cycleCount != null) lines.push(`· 充电循环次数：${d.cycleCount} 次`);
   lines.push('', d.summary || '');
   return { text: lines.join('\n'), meta: '电池健康 · 实测' };
+}
+
+// ── 一键生成脱敏远程求助卡 ────────────────────
+async function buildDesensitizedHelpCard() {
+  const [cAudit, bitlocker, bloat] = await Promise.all([
+    api.capabilityCall('fs.c_drive_audit', {}).catch(() => null),
+    api.capabilityCall('sys.bitlocker_check', {}).catch(() => null),
+    api.capabilityCall('sys.bloat_audit', {}).catch(() => null),
+  ]);
+  return formatHelpCardText({
+    version: APP_VERSION,
+    profile: PROFILE,
+    cAudit,
+    bitlocker,
+    bloat,
+  });
+}
+
+async function copyDesensitizedHelpCard(btnEl) {
+  const orig = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '正在汇总体检…';
+  }
+  try {
+    const card = await buildDesensitizedHelpCard();
+    const ok = await copyToClipboard(card);
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = orig;
+      flashCopied(btnEl, ok ? '已复制脱敏求助卡 ✓' : '复制失败');
+    }
+    return card;
+  } catch {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = orig;
+    }
+    return '';
+  }
+}
+
+async function answerHelpCard(q) {
+  if (matchV03Intent(q) !== 'help_card') {
+    return null;
+  }
+  const card = await buildDesensitizedHelpCard();
+  return {
+    text: `${card}\n\n点下方按钮直接复制，粘贴发给家人或技术社区即可，不用再拍糊屏照片。`,
+    meta: '脱敏求助卡 · 实测',
+    actions: [{ id: 'copy_help_card', label: '一键复制求助卡' }],
+  };
+}
+
+// ── C 盘安全瘦身算账（fs.c_drive_audit）──────
+async function answerCDriveAudit(q, forced = false) {
+  const asks = forced || matchV03Intent(q) === 'c_drive_audit';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('fs.c_drive_audit', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: `浏览器预览里没法测算真实 C 盘缓存，请在桌面应用里检测。\n\n${C_DRIVE_TIPS}`,
+      meta: 'C 盘瘦身 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成 C 盘安全瘦身测算：', ''];
+  const items = Array.isArray(d.items) ? d.items : [];
+  if (items.length) {
+    for (const it of items.slice(0, 6)) {
+      lines.push(`· ${it.label}：约 ${formatBytes(it.bytes || 0)}`);
+      if (it.action) lines.push(`  → ${it.action}`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(d.guidance)) {
+    for (const g of d.guidance) lines.push(`· ${g}`);
+  }
+  return {
+    text: lines.join('\n'),
+    meta: 'C 盘安全瘦身 · 只读实测',
+    actions: [{ id: 'sys_open:storage', label: '打开 Windows 存储感知' }],
+  };
+}
+
+// ── 流氓软件与弹窗溯源（sys.bloat_audit）────
+async function answerBloatAudit(q, forced = false) {
+  const asks = forced || matchV03Intent(q) === 'bloat_audit';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('sys.bloat_audit', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法扫描已安装软件与计划任务，请在桌面应用里检测。',
+      meta: '弹窗溯源 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成流氓软件与计划任务扫描：', ''];
+  const apps = Array.isArray(d.suspectApps) ? d.suspectApps : [];
+  const tasks = Array.isArray(d.suspectTasks) ? d.suspectTasks : [];
+
+  if (apps.length) {
+    lines.push('【疑似高发弹窗 / 全家桶软件】');
+    for (const a of apps.slice(0, 8)) {
+      lines.push(`· ${a.name} —— ${a.reason}`);
+    }
+    lines.push('');
+  }
+  if (tasks.length) {
+    lines.push('【疑似定时弹窗计划任务】');
+    for (const tk of tasks.slice(0, 6)) {
+      lines.push(`· ${tk.name} —— ${tk.reason}`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(d.guidance)) {
+    for (const g of d.guidance) lines.push(`· ${g}`);
+  }
+  return {
+    text: lines.join('\n'),
+    meta: '弹窗溯源 · 只读实测',
+    actions: [{ id: 'sys_open:apps', label: '打开「已安装的应用」去卸载' }],
+  };
+}
+
+// ── BitLocker 自动加密预警（sys.bitlocker_check）──
+async function answerBitlockerCheck(q, forced = false) {
+  const asks = forced || matchV03Intent(q) === 'bitlocker_check';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('sys.bitlocker_check', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取硬盘加密状态，请在桌面应用里检测。',
+      meta: 'BitLocker 预警 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成硬盘设备加密状态检查：', ''];
+  for (const drv of d.drives || []) {
+    lines.push(`· ${drv.letter} 盘：${drv.label}`);
+  }
+  if (Array.isArray(d.guidance) && d.guidance.length) {
+    lines.push('');
+    for (const g of d.guidance) lines.push(`· ${g}`);
+  }
+  const actions = [{ id: 'sys_open:bitlocker', label: '打开设备加密设置' }];
+  if (d.riskWarning) {
+    actions.unshift({ id: 'open_url:https://aka.ms/myrecoverykey', label: '去微软核对恢复密钥' });
+  }
+  return {
+    text: lines.join('\n'),
+    meta: d.riskWarning ? 'BitLocker 预警 · 建议核对' : 'BitLocker 检查 · 实测',
+    actions,
+  };
 }
 
 // ── 目录大项排查（调用 Rust fs.biggest）──────
@@ -2393,7 +2655,40 @@ function answerHardware(q) {
 // 软件信息
 // ══════════════════════════════════════════════
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
+
+function initUpdateCheck() {
+  const btn = $('btn-check-update');
+  const box = $('update-result');
+  if (!btn || !box) return;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+    box.hidden = false;
+    box.textContent = '正在核对最新版本…';
+    try {
+      const r = await api.checkAppUpdate();
+      const summary = escapeHtml((r && r.summary) || '检查完成。');
+      const titleLine = r && r.hasUpdate && r.title ? `<div style="margin-top:4px;color:var(--text)"><strong>${escapeHtml(r.title)}</strong></div>` : '';
+      const lanzouUrl = (r && r.lanzouUrl) || 'https://wwblz.lanzouu.com/b01i61inji';
+      const lanzouCode = (r && r.lanzouCode) || '11';
+      const releaseUrl = (r && r.releaseUrl) || 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest';
+      box.innerHTML =
+        `<div>${summary}</div>${titleLine}` +
+        `<div class="update-links">` +
+        `<button class="btn primary sm" type="button" id="btn-upd-lanzou">国内蓝奏云下载（提取码 ${escapeHtml(lanzouCode)}）</button>` +
+        `<button class="btn ghost sm" type="button" id="btn-upd-gh">GitHub Releases</button>` +
+        `</div>`;
+      $('btn-upd-lanzou').onclick = () => api.openExternal(lanzouUrl);
+      $('btn-upd-gh').onclick = () => api.openExternal(releaseUrl);
+    } catch (e) {
+      box.textContent = `检查失败：${e.message || e}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '检查更新';
+    }
+  };
+}
 
 function renderInfo() {
   $('info-version').textContent = `v${APP_VERSION}`;
@@ -2611,6 +2906,7 @@ initRuntimeControls();
 initStreamEvents();
 initDownloadEvents();
 initChatHistory();
+initUpdateCheck();
 renderInfo();
 collect().then(() => {
   refreshModelStatuses();

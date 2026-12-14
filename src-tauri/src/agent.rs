@@ -572,6 +572,21 @@ fn format_step_outcome(cap_id: &str, data: &Value) -> String {
             let heavy = data.get("heavyCount").and_then(|v| v.as_u64()).unwrap_or(0);
             format!("共读到 {total} 个开机自启项，其中 {heavy} 个为常见可关闭第三方程序")
         }
+        "fs.c_drive_audit" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("C 盘安全瘦身测算完成")
+            .to_string(),
+        "sys.bloat_audit" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("流氓软件与弹窗溯源完成")
+            .to_string(),
+        "sys.bitlocker_check" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("BitLocker 加密状态检查完成")
+            .to_string(),
         "hw.disk_health" => data
             .get("summary")
             .and_then(|v| v.as_str())

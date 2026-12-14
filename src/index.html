@@ -61,7 +61,43 @@
         <div class="hero-actions">
           <button class="btn primary" id="btn-home-chat" type="button">直接问问题</button>
           <button class="btn ghost" id="btn-home-diag" type="button">查电脑为什么卡</button>
+          <button class="btn ghost" id="btn-home-help-card" type="button">复制脱敏求助卡</button>
           <button class="btn ghost" id="btn-start" type="button">选本地模型</button>
+        </div>
+      </div>
+
+      <!-- 长辈极简首页（开启长辈极简模式时显示） -->
+      <div class="elder-home" id="home-elder" hidden>
+        <div class="elder-home-head">
+          <h2>点一下就能查，不会弄坏电脑</h2>
+          <button class="btn ghost sm" id="btn-exit-elder" type="button">切回标准版</button>
+        </div>
+        <p class="elder-home-sub" id="elder-home-summary">正在看这台电脑的基本情况…</p>
+        <div class="elder-grid" id="elder-home-grid">
+          <button class="elder-card" type="button" data-elder-q="帮我算算 C 盘能安全清理多少空间">
+            <span class="elder-card-t">C 盘满了能清多少</span>
+            <span class="elder-card-d">只算微信和垃圾占了多少，绝不乱删文件</span>
+          </button>
+          <button class="elder-card" type="button" data-elder-q="电脑老弹广告，帮我查查有没有流氓全家桶">
+            <span class="elder-card-t">查弹窗和流氓软件</span>
+            <span class="elder-card-d">揪出爱弹广告的全家桶，教你怎么彻底卸掉</span>
+          </button>
+          <button class="elder-card" type="button" data-elder-q="我电脑最近好卡，帮我体检一下">
+            <span class="elder-card-t">查电脑为什么卡</span>
+            <span class="elder-card-d">直接看是内存不够、C 盘满了还是开机太慢</span>
+          </button>
+          <button class="elder-card" type="button" data-elder-q="帮我查下这台电脑有没有开 BitLocker 设备加密">
+            <span class="elder-card-t">查加密防丢资料</span>
+            <span class="elder-card-d">提前检查有没有自动加密，防更新后锁盘</span>
+          </button>
+          <button class="elder-card" type="button" data-elder-q="微信正版去哪下">
+            <span class="elder-card-t">找正版软件不踩坑</span>
+            <span class="elder-card-d">直接给核验过的官网，避开假站和捆绑下载</span>
+          </button>
+          <button class="elder-card" type="button" id="btn-elder-help-card">
+            <span class="elder-card-t">复制体检发给家人</span>
+            <span class="elder-card-d">自动去掉隐私信息，直接粘贴发微信求助</span>
+          </button>
         </div>
       </div>
     </section>
@@ -121,6 +157,15 @@
           <button class="btn primary" id="btn-open-deepseek">直接打开网页版</button>
           <button class="btn ghost" id="btn-tut-to-settings">我有 API，去设置填写</button>
         </div>
+        <div class="cloud-guide-box">
+          <strong>想在本软件里直接对话，又不想折腾本地显卡？</strong><br />
+          可以用低门槛云端免费/赠送额度 API（不占本机内存和硬盘）：点下方预设会自动帮你填好接口地址和模型名，只需要贴入一个 API Key 就能用。
+          <div class="cloud-guide-actions">
+            <button class="btn ghost sm" id="btn-cloud-zhipu" type="button">一键填入 智谱 GLM（含免费模型）</button>
+            <button class="btn ghost sm" id="btn-cloud-siliconflow" type="button">一键填入 硅基流动</button>
+            <button class="btn ghost sm" id="btn-cloud-deepseek" type="button">一键填入 DeepSeek</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -133,8 +178,9 @@
             <span id="chat-engine-label">仅内置规则</span>
           </div>
           <div class="chat-bar-actions">
-            <button class="btn ghost sm" id="btn-chat-history" type="button">历史会话</button>
-            <button class="btn ghost sm" id="btn-chat-settings" type="button">模型设置</button>
+            <button class="btn ghost sm" id="btn-chat-help-card" type="button">复制求助卡</button>
+            <button class="btn ghost sm elder-hide" id="btn-chat-history" type="button">历史会话</button>
+            <button class="btn ghost sm elder-hide" id="btn-chat-settings" type="button">模型设置</button>
             <button class="btn ghost sm" id="btn-chat-clear" type="button">新对话</button>
           </div>
         </div>
@@ -142,24 +188,24 @@
         <div class="chat-log-wrap">
           <div class="chat-log" id="chat-log">
             <div class="msg bot">
-              <div class="bubble">有什么想问的直接说。卡顿体检、开机自启慢、硬盘与电池健康、C 盘占满、找正版官网与报错码急救都能直接查；涉及新建或删除空文件夹的操作，默认会先弹窗问你确认。</div>
+              <div class="bubble">有什么想问的直接说。C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网和报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。</div>
             </div>
             <div class="quick-grid" id="chat-quick-grid" aria-label="常用快捷问题">
+              <button class="quick-card" type="button" data-quick="帮我算算 C 盘能安全清理多少空间">
+                <span class="qc-t">C 盘安全瘦身算账</span>
+                <span class="qc-d">只读测算微信缓存、休眠与旧系统可腾出空间</span>
+              </button>
+              <button class="quick-card" type="button" data-quick="电脑老弹广告，帮我查查有没有流氓全家桶">
+                <span class="qc-t">查弹窗与流氓软件</span>
+                <span class="qc-d">扫描已装全家桶与计划任务弹窗源头</span>
+              </button>
+              <button class="quick-card" type="button" data-quick="帮我查下这台电脑有没有开 BitLocker 设备加密">
+                <span class="qc-t">BitLocker 防锁盘预警</span>
+                <span class="qc-d">免管理员检查 C 盘是否偷偷加密，防丢资料</span>
+              </button>
               <button class="quick-card" type="button" data-quick="我电脑最近好卡，帮我体检一下">
                 <span class="qc-t">查电脑为什么卡</span>
-                <span class="qc-d">五项硬指标实测 + 最占内存程序</span>
-              </button>
-              <button class="quick-card" type="button" data-quick="帮我查一下哪些软件开机自启，开机好慢">
-                <span class="qc-t">查开机自启慢</span>
-                <span class="qc-d">只读列出开机启动项，揪出拖慢开机的程序</span>
-              </button>
-              <button class="quick-card" type="button" data-quick="帮我查一下硬盘健不健康">
-                <span class="qc-t">查硬盘与电池健康</span>
-                <span class="qc-d">只读检测硬盘 SMART 健康状态与电池损耗</span>
-              </button>
-              <button class="quick-card" type="button" data-quick="C 盘爆满了，帮我看看什么最占空间">
-                <span class="qc-t">C 盘满了找大项</span>
-                <span class="qc-d">扫描非系统大文件夹 + 安全迁移步骤</span>
+                <span class="qc-d">五项硬指标实测 + 最占内存与开机自启</span>
               </button>
               <button class="quick-card" type="button" data-quick="解压软件去哪下">
                 <span class="qc-t">找正版官网防假站</span>
@@ -167,13 +213,13 @@
               </button>
               <button class="quick-card" type="button" data-quick="打开软件提示0xc000007b怎么办">
                 <span class="qc-t">报错码 / 故障急救</span>
-                <span class="qc-d">0xc000007b、缺 DLL、打印机脱机与蓝屏排查</span>
+                <span class="qc-d">0xc000007b、缺 DLL、BitLocker 与防误删速查</span>
               </button>
             </div>
           </div>
           <button class="scroll-bottom-btn" id="btn-scroll-bottom" type="button" hidden>↓ 回到最新消息</button>
         </div>
-        <div class="chat-perm-row">
+        <div class="chat-perm-row elder-hide">
           <div class="segmented segmented-sm" id="perm-switch">
             <button type="button" data-perm="review" class="on">请求审查</button>
             <button type="button" data-perm="auto">完全权限</button>
@@ -231,6 +277,17 @@
         <div class="segmented" id="font-switch">
           <button type="button" data-font-val="normal">标准</button>
           <button type="button" data-font-val="large">大字</button>
+        </div>
+      </div>
+
+      <div class="setting">
+        <div class="setting-info">
+          <div class="t">长辈极简模式</div>
+          <div class="d">开启后放大字号、隐藏技术参数，首页直接展示 6 个大白话一键体检按钮。</div>
+        </div>
+        <div class="segmented" id="elder-switch">
+          <button type="button" data-elder-val="off">关闭</button>
+          <button type="button" data-elder-val="on">开启</button>
         </div>
       </div>
 
@@ -465,12 +522,16 @@
         </div>
       </details>
 
-      <!-- 软件信息 -->
-      <div class="setting">
-        <div class="setting-info">
-          <div class="t">版本</div>
-          <div class="d" id="info-version">—</div>
+      <!-- 软件信息与手动检查更新 -->
+      <div class="setting-block">
+        <div class="setting-head">
+          <div class="setting-info">
+            <div class="t">版本与更新</div>
+            <div class="d" id="info-version">—</div>
+          </div>
+          <button class="btn ghost sm" id="btn-check-update" type="button">检查更新</button>
         </div>
+        <div class="update-box" id="update-result" hidden></div>
       </div>
 
       <div class="setting">

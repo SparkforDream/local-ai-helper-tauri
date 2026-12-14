@@ -434,6 +434,23 @@ export const api = {
     }
     return await invoke('history_save', { threads });
   },
+
+  // ── 手动检查更新（永不自动弹窗）──────────────
+  async checkAppUpdate() {
+    if (!isTauri) {
+      return {
+        ok: true,
+        currentVersion: '0.3.0',
+        latestVersion: '0.3.0',
+        hasUpdate: false,
+        releaseUrl: 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest',
+        lanzouUrl: 'https://wwblz.lanzouu.com/b01i61inji',
+        lanzouCode: '11',
+        summary: '当前为浏览器预览模式（v0.3.0），桌面端支持直连核对最新版。',
+      };
+    }
+    return await invoke('check_app_update');
+  },
 };
 
 function startPreviewDownload(tier) {

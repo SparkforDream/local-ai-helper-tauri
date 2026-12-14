@@ -39,6 +39,17 @@
   --fs-xs: 13px;
 }
 
+/* ── 真·长辈极简模式：更大字阶、更宽松触控、隐藏技术噪音 ── */
+[data-elder="on"] {
+  --fs-base: 17px;
+  --fs-msg: 17px;
+  --fs-sm: 15px;
+  --fs-xs: 14px;
+}
+[data-elder="on"] .elder-hide {
+  display: none !important;
+}
+
 /* ── 深色 ─────────────────────────────────── */
 [data-theme="dark"] {
   --bg:           #0f1115;

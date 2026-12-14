@@ -59,22 +59,29 @@ pub fn normalize_threads(mut threads: Vec<ChatThread>) -> Vec<ChatThread> {
     threads
 }
 
-pub fn load() -> Vec<ChatThread> {
-    let Ok(raw) = fs::read_to_string(history_path()) else {
+pub fn load_from(path: &std::path::Path) -> Vec<ChatThread> {
+    let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
     };
     let parsed = serde_json::from_str::<Vec<ChatThread>>(&raw).unwrap_or_default();
     normalize_threads(parsed)
 }
 
-pub fn save(threads: Vec<ChatThread>) -> Result<(), String> {
+pub fn save_to(path: &std::path::Path, threads: Vec<ChatThread>) -> Result<(), String> {
     let cleaned = normalize_threads(threads);
-    let path = history_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建历史目录失败：{e}"))?;
     }
     let body = serde_json::to_string_pretty(&cleaned).map_err(|e| format!("序列化历史失败：{e}"))?;
-    fs::write(&path, body).map_err(|e| format!("保存对话历史失败：{e}"))
+    fs::write(path, body).map_err(|e| format!("保存对话历史失败：{e}"))
+}
+
+pub fn load() -> Vec<ChatThread> {
+    load_from(&history_path())
+}
+
+pub fn save(threads: Vec<ChatThread>) -> Result<(), String> {
+    save_to(&history_path(), threads)
 }
 
 #[cfg(test)]
@@ -107,5 +114,40 @@ mod tests {
         assert_eq!(out[0].id, "t34");
         assert_eq!(out[0].messages.len(), MAX_MSGS_PER_THREAD);
         assert_eq!(out[0].messages[0].text, "m10");
+    }
+
+    #[test]
+    fn 临时目录隔离读写与清理不碰真实配置() {
+        let dir = std::env::temp_dir().join(format!("local_ai_helper_history_iso_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let file = dir.join("chat_history.json");
+
+        // 空文件降级
+        assert!(load_from(&file).is_empty());
+
+        // 正常写入与回读
+        let sample = vec![ChatThread {
+            id: "iso-1".into(),
+            title: "隔离测试".into(),
+            updated_at: 1700000000,
+            messages: vec![StoredMsg {
+                who: "user".into(),
+                text: "测试不碰本机配置".into(),
+                thinking: None,
+                meta: Some("ok".into()),
+                agent_session: None,
+            }],
+        }];
+        save_to(&file, sample).unwrap();
+        let loaded = load_from(&file);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, "iso-1");
+
+        // 损坏 JSON 降级不崩
+        fs::write(&file, "{broken json").unwrap();
+        assert!(load_from(&file).is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!dir.exists());
     }
 }

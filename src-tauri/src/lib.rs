@@ -431,6 +431,136 @@ fn runtime_stop() -> bool {
     runtime::stop()
 }
 
+fn parse_semver_tuple(v: &str) -> Option<(u64, u64, u64)> {
+    let clean = v.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_semver(current: &str, latest: &str) -> bool {
+    match (parse_semver_tuple(current), parse_semver_tuple(latest)) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    }
+}
+
+/// 手动检查更新（只读访问 GitHub Releases 最新版本，永不自动弹窗）。
+#[tauri::command]
+fn check_app_update() -> serde_json::Value {
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    #[cfg(windows)]
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let current = env!("CARGO_PKG_VERSION");
+    let lanzou_url = "https://wwblz.lanzouu.com/b01i61inji";
+    let lanzou_code = "11";
+    let releases_url = "https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest";
+    let api_url = "https://api.github.com/repos/SparkforDream/local-ai-helper-tauri/releases/latest";
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "6",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: local-ai-helper-tauri",
+        api_url,
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout);
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                let tag = v
+                    .get("tag_name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let title = v
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let html_url = v
+                    .get("html_url")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(releases_url)
+                    .to_string();
+                let has_update = is_newer_semver(current, &tag);
+                return serde_json::json!({
+                    "ok": true,
+                    "currentVersion": current,
+                    "latestVersion": tag.trim_start_matches(['v', 'V']),
+                    "latestTag": tag,
+                    "title": title,
+                    "hasUpdate": has_update,
+                    "releaseUrl": html_url,
+                    "lanzouUrl": lanzou_url,
+                    "lanzouCode": lanzou_code,
+                    "summary": if has_update {
+                        format!("发现新版本 {}（当前 v{}），可从蓝奏云或 GitHub 下载更新。", tag, current)
+                    } else {
+                        format!("当前已是最新版本（v{}）。", current)
+                    }
+                });
+            }
+            serde_json::json!({
+                "ok": false,
+                "currentVersion": current,
+                "hasUpdate": false,
+                "releaseUrl": releases_url,
+                "lanzouUrl": lanzou_url,
+                "lanzouCode": lanzou_code,
+                "summary": "更新信息解析失败，可直接打开蓝奏云或 GitHub 页面查看最新版。"
+            })
+        }
+        _ => serde_json::json!({
+            "ok": false,
+            "currentVersion": current,
+            "hasUpdate": false,
+            "releaseUrl": releases_url,
+            "lanzouUrl": lanzou_url,
+            "lanzouCode": lanzou_code,
+            "summary": "当前网络暂时连不上 GitHub，可直接点下方蓝奏云永久直链查看最新版。"
+        }),
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn semver版本号比较正确() {
+        assert!(is_newer_semver("0.2.0", "v0.3.0"));
+        assert!(is_newer_semver("0.3.0", "v0.3.1"));
+        assert!(is_newer_semver("0.9.5", "v1.0.0"));
+        assert!(!is_newer_semver("0.3.0", "v0.3.0"));
+        assert!(!is_newer_semver("0.3.0", "v0.2.0"));
+    }
+
+    #[test]
+    fn semver空值与畸形版本号边界降级() {
+        assert!(!is_newer_semver("0.3.0", ""));
+        assert!(!is_newer_semver("0.3.0", "v"));
+        assert!(!is_newer_semver("0.3.0", "abc.def.ghi"));
+        assert!(!is_newer_semver("", ""));
+        assert!(is_newer_semver("0.3", "0.3.1"));
+        assert!(!is_newer_semver("0.3.0", "v0.3.0-beta.1"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -472,7 +602,8 @@ pub fn run() {
             history_save,
             runtime_status,
             runtime_start,
-            runtime_stop
+            runtime_stop,
+            check_app_update
         ])
         .build(tauri::generate_context!())
         .expect("Tauri 初始化失败");

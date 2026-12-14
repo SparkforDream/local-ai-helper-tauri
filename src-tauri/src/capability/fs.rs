@@ -220,6 +220,14 @@ pub fn capabilities() -> Vec<Capability> {
             risk: Risk::Dangerous,
             returns: "对象：path / removed",
         },
+        Capability {
+            id: "fs.c_drive_audit",
+            desc: "只读测算 C 盘常见可安全清理大户（微信/QQ 缓存、休眠文件、Windows.old、临时文件、下载目录大安装包），估算可腾出空间，绝不自动删除",
+            when: "用户问「C盘满了怎么清」「C盘能安全删什么」「微信占了多少C盘」「怎么给C盘瘦身」时使用",
+            params: vec![],
+            risk: Risk::ReadOnly,
+            returns: "对象：totalReclaimableBytes / wechatOnC / items / summary / guidance",
+        },
     ]
 }
 
@@ -500,6 +508,232 @@ pub fn rmdir_empty(args: &Args) -> Result<Value, String> {
     }))
 }
 
+fn bounded_dir_bytes(path: &Path, depth: usize, max_depth: usize, deadline: Instant) -> u64 {
+    if depth > max_depth || Instant::now() > deadline {
+        return 0;
+    }
+    let rd = match fs::read_dir(path) {
+        Ok(r) => r,
+        Err(_) => return 0,
+    };
+    let mut total = 0u64;
+    for e in rd.flatten() {
+        if Instant::now() > deadline {
+            break;
+        }
+        let p = e.path();
+        match e.metadata() {
+            Ok(m) if m.is_dir() => total += bounded_dir_bytes(&p, depth + 1, max_depth, deadline),
+            Ok(m) => total += m.len(),
+            Err(_) => {}
+        }
+    }
+    total
+}
+
+fn scan_downloads_large_files(downloads: &Path, deadline: Instant) -> (u64, usize) {
+    let rd = match fs::read_dir(downloads) {
+        Ok(r) => r,
+        Err(_) => return (0, 0),
+    };
+    const MIN_BYTES: u64 = 50 * 1024 * 1024;
+    let mut total = 0u64;
+    let mut count = 0usize;
+    for e in rd.flatten() {
+        if Instant::now() > deadline {
+            break;
+        }
+        if let Ok(m) = e.metadata() {
+            if !m.is_file() || m.len() < MIN_BYTES {
+                continue;
+            }
+            let ext = e
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(ext.as_str(), "exe" | "msi" | "zip" | "rar" | "7z" | "iso" | "cab") {
+                total += m.len();
+                count += 1;
+            }
+        }
+    }
+    (total, count)
+}
+
+/// 纯函数：汇总 C 盘安全可清理项，按体积降序排列并生成人话摘要与安全指引。
+pub fn evaluate_c_drive_audit(mut raw_items: Vec<Value>, wechat_on_c: bool) -> Value {
+    raw_items.retain(|it| it.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
+    raw_items.sort_by(|a, b| {
+        let ba = a.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+        let bb = b.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+        bb.cmp(&ba)
+    });
+
+    let total_reclaimable: u64 = raw_items
+        .iter()
+        .filter(|it| it.get("safeReclaim").and_then(|v| v.as_bool()).unwrap_or(true))
+        .map(|it| it.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0))
+        .sum();
+
+    let total_gb = total_reclaimable as f64 / (1024.0 * 1024.0 * 1024.0);
+    let summary = if raw_items.is_empty() {
+        "未在 C 盘发现明显的微信缓存、旧系统或大型临时垃圾，平时空间占用较干净。".to_string()
+    } else if total_gb >= 1.0 {
+        format!(
+            "查出 {} 类 C 盘可安全瘦身大户，合计约可腾出 {:.1} GB（只读测算，未删任何文件）。",
+            raw_items.len(),
+            total_gb
+        )
+    } else {
+        let total_mb = total_reclaimable as f64 / (1024.0 * 1024.0);
+        format!(
+            "查出 {} 类常见缓存项，合计约 {:.0} MB，当前不算严重（只读测算，未删任何文件）。",
+            raw_items.len(),
+            total_mb
+        )
+    };
+
+    let mut guidance = Vec::new();
+    if wechat_on_c {
+        guidance.push("微信聊天文件目前存在 C 盘：在微信「设置 → 文件管理 → 更改」里无损搬去 D 盘最治本。");
+    }
+    guidance.push("系统临时文件、回收站与旧系统（Windows.old）优先用 Windows 自带「存储感知」清理，不要装第三方「一键清 C 盘」。");
+    guidance.push("下载目录里已安装完的大型 .exe/.zip/.iso 安装包确认不用后可手动移走或删除。");
+
+    json!({
+        "totalReclaimableBytes": total_reclaimable,
+        "totalReclaimableGB": (total_gb * 100.0).round() / 100.0,
+        "wechatOnC": wechat_on_c,
+        "items": raw_items,
+        "summary": summary,
+        "guidance": guidance,
+    })
+}
+
+pub fn c_drive_audit(_: &Args) -> Result<Value, String> {
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let temp_dir = std::env::var("TEMP").unwrap_or_default();
+    let mut items: Vec<Value> = Vec::new();
+    let mut wechat_on_c = false;
+
+    // 1. 微信聊天记录（WeChat 3.x / Weixin 4.x 默认在 Documents 下）
+    if !profile.is_empty() {
+        let docs = PathBuf::from(&profile).join("Documents");
+        let mut wx_bytes = 0u64;
+        for folder in ["WeChat Files", "xwechat_files"] {
+            let p = docs.join(folder);
+            if p.is_dir() {
+                wx_bytes += bounded_dir_bytes(&p, 0, 5, Instant::now() + Duration::from_millis(650));
+            }
+        }
+        if wx_bytes > 10 * 1024 * 1024 {
+            wechat_on_c = profile.to_ascii_uppercase().starts_with("C:");
+            items.push(json!({
+                "id": "wechat_files",
+                "label": "微信聊天文件与缓存（C 盘文档目录）",
+                "bytes": wx_bytes,
+                "safeReclaim": true,
+                "action": "在微信「设置 → 文件管理」把默认目录改到 D 盘，并用内置存储空间管理清理过期视频",
+            }));
+        }
+
+        // 2. QQ 聊天文件
+        let qq_dir = docs.join("Tencent Files");
+        if qq_dir.is_dir() {
+            let qq_bytes = bounded_dir_bytes(&qq_dir, 0, 5, Instant::now() + Duration::from_millis(450));
+            if qq_bytes > 10 * 1024 * 1024 {
+                items.push(json!({
+                    "id": "qq_files",
+                    "label": "QQ 聊天记录与图片缓存（C 盘文档目录）",
+                    "bytes": qq_bytes,
+                    "safeReclaim": true,
+                    "action": "在 QQ「设置 → 文件管理」修改保存路径到 D 盘并清理缓存",
+                }));
+            }
+        }
+
+        // 3. 下载目录中的大型安装包（>= 50MB）
+        let dl_dir = PathBuf::from(&profile).join("Downloads");
+        if dl_dir.is_dir() {
+            let (dl_bytes, dl_count) =
+                scan_downloads_large_files(&dl_dir, Instant::now() + Duration::from_millis(350));
+            if dl_bytes > 0 {
+                items.push(json!({
+                    "id": "downloads_installers",
+                    "label": format!("下载目录大型安装包/压缩包（{} 个 ≥50MB 文件）", dl_count),
+                    "bytes": dl_bytes,
+                    "safeReclaim": true,
+                    "action": "打开「下载」文件夹，把已经装完软件留下的旧 .exe / .zip / .iso 删掉",
+                }));
+            }
+        }
+    }
+
+    // 4. 休眠文件 C:\hiberfil.sys
+    if let Ok(m) = fs::metadata(Path::new(r"C:\hiberfil.sys")) {
+        if m.len() > 0 {
+            items.push(json!({
+                "id": "hiberfil",
+                "label": "系统休眠文件（C:\\hiberfil.sys）",
+                "bytes": m.len(),
+                "safeReclaim": true,
+                "action": "如果平时不用「休眠」（只用关机或睡眠），可用管理员命令行执行 powercfg /h off 安全释放",
+            }));
+        }
+    }
+
+    // 5. 旧系统备份 C:\Windows.old
+    let win_old = Path::new(r"C:\Windows.old");
+    if win_old.is_dir() {
+        let old_bytes = bounded_dir_bytes(win_old, 0, 4, Instant::now() + Duration::from_millis(550));
+        if old_bytes > 0 {
+            items.push(json!({
+                "id": "windows_old",
+                "label": "旧版 Windows 备份（C:\\Windows.old）",
+                "bytes": old_bytes,
+                "safeReclaim": true,
+                "action": "确认不需要回退旧系统后，在「设置 → 系统 → 存储 → 临时文件」里勾选清理",
+            }));
+        }
+    }
+
+    // 6. 当前用户临时目录 %TEMP%
+    if !temp_dir.is_empty() {
+        let tp = PathBuf::from(&temp_dir);
+        if tp.is_dir() {
+            let t_bytes = bounded_dir_bytes(&tp, 0, 4, Instant::now() + Duration::from_millis(450));
+            if t_bytes > 20 * 1024 * 1024 {
+                items.push(json!({
+                    "id": "user_temp",
+                    "label": "当前用户临时文件（AppData\\Local\\Temp）",
+                    "bytes": t_bytes,
+                    "safeReclaim": true,
+                    "action": "通过 Windows「存储感知 → 临时文件」一键安全清理",
+                }));
+            }
+        }
+    }
+
+    // 7. 系统更新下载缓存 C:\Windows\SoftwareDistribution\Download
+    let wu_dl = Path::new(r"C:\Windows\SoftwareDistribution\Download");
+    if wu_dl.is_dir() {
+        let wu_bytes = bounded_dir_bytes(wu_dl, 0, 4, Instant::now() + Duration::from_millis(350));
+        if wu_bytes > 50 * 1024 * 1024 {
+            items.push(json!({
+                "id": "windows_update_cache",
+                "label": "Windows 更新下载缓存",
+                "bytes": wu_bytes,
+                "safeReclaim": true,
+                "action": "通过「设置 → 系统 → 存储 → 临时文件 → Windows 更新清理」安全释放",
+            }));
+        }
+    }
+
+    Ok(evaluate_c_drive_audit(items, wechat_on_c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,6 +744,52 @@ mod tests {
         assert!(should_skip("windows"));
         assert!(should_skip("$Recycle.Bin"));
         assert!(!should_skip("Downloads"));
+    }
+
+    #[test]
+    fn c盘瘦身汇总按体积排序并计算总量() {
+        let out = evaluate_c_drive_audit(
+            vec![
+                json!({"id": "temp", "label": "临时文件", "bytes": 500_u64 * 1024 * 1024, "safeReclaim": true}),
+                json!({"id": "wechat", "label": "微信缓存", "bytes": 2_u64 * 1024 * 1024 * 1024, "safeReclaim": true}),
+                json!({"id": "zero", "label": "空项", "bytes": 0_u64, "safeReclaim": true}),
+            ],
+            true,
+        );
+        assert_eq!(out["items"].as_array().unwrap().len(), 2);
+        assert_eq!(out["items"][0]["id"], "wechat");
+        assert_eq!(out["wechatOnC"], true);
+        assert!(out["totalReclaimableGB"].as_f64().unwrap() > 2.4);
+        assert!(out["summary"].as_str().unwrap().contains("2.5 GB"));
+    }
+
+    #[test]
+    fn c盘瘦身空数据或无权限降级不崩() {
+        let out = evaluate_c_drive_audit(vec![], false);
+        assert_eq!(out["items"].as_array().unwrap().len(), 0);
+        assert_eq!(out["totalReclaimableBytes"], 0);
+        assert_eq!(out["totalReclaimableGB"], 0.0);
+        assert_eq!(out["wechatOnC"], false);
+        assert!(out["summary"].as_str().unwrap().contains("未在 C 盘发现"));
+        assert!(!out["guidance"].as_array().unwrap().iter().any(|g| g.as_str().unwrap_or("").contains("微信聊天文件")));
+    }
+
+    #[test]
+    fn c盘瘦身异常脏字段与负数边界处理() {
+        let out = evaluate_c_drive_audit(
+            vec![
+                json!({"id": "neg", "label": "负数脏值", "bytes": -1024}),
+                json!({"id": "str", "label": "字符串脏值", "bytes": "999999999"}),
+                json!({"id": "missing"}),
+                json!(null),
+                json!({"id": "unsafe", "label": "不可安全删", "bytes": 1024_u64 * 1024 * 600, "safeReclaim": false}),
+                json!({"id": "valid", "label": "有效缓存", "bytes": 1024_u64 * 1024 * 256, "safeReclaim": true}),
+            ],
+            false,
+        );
+        assert_eq!(out["items"].as_array().unwrap().len(), 2);
+        assert_eq!(out["totalReclaimableBytes"], 1024_u64 * 1024 * 256);
+        assert!(out["summary"].as_str().unwrap().contains("256 MB"));
     }
 
     #[test]

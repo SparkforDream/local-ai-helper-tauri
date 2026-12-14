@@ -243,10 +243,13 @@ pub fn execute(id: &str, raw: serde_json::Value) -> Outcome {
         "fs.exists" => fs::exists(&args),
         "fs.mkdir" => fs::mkdir(&args),
         "fs.rmdir_empty" => fs::rmdir_empty(&args),
+        "fs.c_drive_audit" => fs::c_drive_audit(&args),
         // 网络与系统面板
         "net.check" => net::check(&args),
         "sys.open" => sys::open(&args),
         "sys.startup_list" => sys::startup_list(&args),
+        "sys.bloat_audit" => sys::bloat_audit(&args),
+        "sys.bitlocker_check" => sys::bitlocker_check(&args),
         // 四步配方
         "recipe.list" => recipe::list(&args),
         "recipe.step1_download" => recipe::step1_download(&args),
@@ -421,4 +424,26 @@ mod tests {
         let s4 = flow::start("photoshop");
         println!("阶段：{:?}", s4.stage);
         println!("{}", s4.say);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_v03_readonly_smoke() {
+        use serde_json::json;
+        for id in ["fs.c_drive_audit", "sys.bloat_audit", "sys.bitlocker_check"] {
+            let t0 = std::time::Instant::now();
+            let r = execute(id, json!({}));
+            let elapsed_ms = t0.elapsed().as_millis();
+            assert!(
+                r.ok && r.data.is_some(),
+                "live readonly probe {id} failed: {:?}",
+                r.error
+            );
+            let payload = json!({
+                "id": id,
+                "elapsedMs": elapsed_ms,
+                "data": r.data.unwrap(),
+            });
+            println!("LIVE_PROBE_JSON={}", serde_json::to_string(&payload).unwrap());
+        }
     }
