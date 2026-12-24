@@ -241,6 +241,13 @@ async function runLayer1() {
       `前端调用但后端未注册的 Tauri 命令: ${missing.join(', ')}`,
     );
     assert.ok(registered.has('check_app_update') && invoked.has('check_app_update'), '缺少 v0.3.0 check_app_update 契约');
+    for (const v1Cmd of [
+      'winget_status', 'patches_load', 'patches_open_dir',
+      'update_config_get', 'update_config_save', 'update_download_start',
+      'update_download_cancel', 'update_install_launch',
+    ]) {
+      assert.ok(registered.has(v1Cmd) && invoked.has(v1Cmd), `缺少 v1.0.0 ${v1Cmd} 契约`);
+    }
     return `前端 ${invoked.size} 个 invoke 命令 100% 命中后端 ${registered.size} 个注册命令`;
   });
 
@@ -253,7 +260,11 @@ async function runLayer1() {
         capIds.add(m[1]);
       }
     }
-    for (const reqCap of ['fs.c_drive_audit', 'sys.bloat_audit', 'sys.bitlocker_check', 'sys.open', 'sys.startup_list']) {
+    for (const reqCap of [
+      'fs.c_drive_audit', 'sys.bloat_audit', 'sys.bitlocker_check',
+      'sys.crash_log', 'hw.peripherals', 'sys.hygiene_check',
+      'sys.open', 'sys.startup_list',
+    ]) {
       assert.ok(capIds.has(reqCap), `能力注册表缺少 ${reqCap}`);
     }
 
@@ -270,7 +281,10 @@ async function runLayer1() {
     );
 
     const agentRs = readUtf8('src-tauri/src/agent.rs');
-    for (const reqCap of ['fs.c_drive_audit', 'sys.bloat_audit', 'sys.bitlocker_check']) {
+    for (const reqCap of [
+      'fs.c_drive_audit', 'sys.bloat_audit', 'sys.bitlocker_check',
+      'sys.crash_log', 'hw.peripherals', 'sys.hygiene_check',
+    ]) {
       assert.ok(agentRs.includes(`"${reqCap}"`), `agent.rs 缺少 ${reqCap} 的结果格式化分支`);
     }
 
@@ -283,9 +297,9 @@ async function runLayer1() {
       assert.ok(appJs.includes(actionTarget), `app.js 缺少按钮动作 ${actionTarget}`);
     }
 
-    // triage VALID_INTENTS 包含 v0.3.0 三个新意图
+    // triage VALID_INTENTS 包含 v0.3.0 与 v0.4.0 新增意图
     const triageRs = readUtf8('src-tauri/src/triage.rs');
-    for (const intent of ['c_drive_audit', 'bloat_audit', 'bitlocker_check']) {
+    for (const intent of ['c_drive_audit', 'bloat_audit', 'bitlocker_check', 'crash_log', 'peripherals', 'hygiene_check']) {
       assert.ok(triageRs.includes(`"${intent}"`), `triage.rs 缺少意图 ${intent}`);
     }
     return `${capIds.size} 项能力、${frontendCaps.size} 项前端调用、6 项 sys.open 白名单全部对齐`;
@@ -309,16 +323,28 @@ async function runLayer1() {
     const missingIds = [...usedIds].filter((id) => !htmlIds.has(id) && !dynamicIds.has(id));
     assert.equal(missingIds.length, 0, `app.js 引用了未定义的 DOM ID: ${missingIds.join(', ')}`);
 
-    // 关键 v0.3.0 DOM 锚点显式核验
+    // 关键 v0.3.0 / v1.0.0 DOM 锚点显式核验
     for (const keyId of [
       'home-elder', 'elder-home-grid', 'btn-exit-elder', 'elder-switch',
       'btn-home-help-card', 'btn-elder-help-card', 'btn-chat-help-card',
       'btn-check-update', 'update-result', 'chat-quick-grid',
       'btn-cloud-zhipu', 'btn-cloud-siliconflow', 'btn-cloud-deepseek',
+      'setting-patches', 'btn-patch-reload', 'btn-patch-open', 'patch-summary', 'patch-status',
+      'btn-nav-update-pill', 'setting-update-card', 'info-install-mode',
+      'chk-update-startup', 'chk-update-mirror',
+      'update-base-url', 'btn-update-src-save', 'update-src-status',
     ]) {
       assert.ok(htmlIds.has(keyId), `index.html 缺少核心锚点 #${keyId}`);
     }
     return `校验 ${usedIds.size} 个 $('id') 引用全部命中 index.html（${htmlIds.size} 个 ID）`;
+  });
+
+  await runCheck('L1', 'L1-07', '内置规则自检工具全量静态审计 (scripts/check-rules.mjs)', () => {
+    const res = runCmd(process.execPath, [path.join(ROOT, 'scripts/check-rules.mjs')], { timeout: 25_000 });
+    const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+    assert.equal(res.status, 0, `check-rules.mjs 失败 (exit=${res.status}):\n${combined}`);
+    assert.ok(combined.includes('"ok":true'), `check-rules.mjs 未返回 ok:true:\n${combined}`);
+    return '官网白名单/三层配方/离线剧本/补丁模板全量静态审计通过';
   });
 }
 
@@ -328,7 +354,7 @@ async function runLayer1() {
 async function runLayer2() {
   console.log('\n══ L2 纯逻辑与夹具层 ══════════════════════════════════');
 
-  await runCheck('L2', 'L2-01', 'Rust 全量单元测试与 v0.3.0 三类固定夹具 (cargo test --lib)', () => {
+  await runCheck('L2', 'L2-01', 'Rust 全量单元测试与 v0.3.0–v1.0.0 三类固定夹具 (cargo test --lib)', () => {
     const res = runCmd(
       'cargo',
       ['test', '--offline', '--manifest-path', 'src-tauri/Cargo.toml', '--lib'],
@@ -342,8 +368,8 @@ async function runLayer2() {
     const failed = Number(m[2]);
     const ignored = Number(m[3]);
     assert.equal(failed, 0, `Rust 单元测试存在失败项: ${failed}`);
-    assert.ok(passed >= 76, `Rust 通过用例数 (${passed}) 低于基线 76，疑似旧用例被删除或跳过！`);
-    return `Rust 单元测试 ${passed} passed, ${failed} failed, ${ignored} ignored (基线>=76)`;
+    assert.ok(passed >= 96, `Rust 通过用例数 (${passed}) 低于 v1.0.0 双形态在线更新基线 96，疑似旧用例被删除或跳过！`);
+    return `Rust 单元测试 ${passed} passed, ${failed} failed, ${ignored} ignored (基线>=96)`;
   });
 
   await runCheck('L2', 'L2-02', 'JS 既有自测模块全量回归 (trust/typo/pipeline/guide/format/social/delay)', () => {
@@ -363,7 +389,7 @@ async function runLayer2() {
       assert.equal(res.status, 0, `自测失败 ${rel} (exit=${res.status}):\n${combined}`);
       assert.ok(!/\bFAIL\b/i.test(combined) && !/失败：\s*[1-9]/.test(combined), `${rel} 输出包含失败标记:\n${combined}`);
       if (rel.endsWith('guide.js')) {
-        assert.ok(/52\/52\s*通过.*语气失败\s*0\s*条/.test(combined), `guide.js 基线断言异常:\n${combined}`);
+        assert.ok(/62\/62\s*通过.*语气失败\s*0\s*条/.test(combined), `guide.js 基线断言异常:\n${combined}`);
       }
       summaries.push(path.basename(rel));
     }
@@ -374,6 +400,8 @@ async function runLayer2() {
   const tiersMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/tiers.js')).href);
   const careMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/care.js')).href);
   const guideMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/guide.js')).href);
+  const patchMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/patch.js')).href);
+  const pipelineModL2 = await import(pathToFileURL(path.join(ROOT, 'src/lib/pipeline.js')).href);
 
   await runCheck('L2', 'L2-03', '硬件分档 tiers.js 三类夹具 (典型/空降级/脏字段)', () => {
     const { judge, effectiveVram, GB } = tiersMod;
@@ -494,6 +522,141 @@ async function runLayer2() {
     assert.equal(guideAnswer('a'.repeat(5000)), null);
     return '4 条新指南典型命中 + 空/闲聊不误触 + 脏输入边界全过';
   });
+
+  await runCheck('L2', 'L2-07', 'v0.4.0 新增 4 条离线排障指南 (guide.js) 三类夹具', () => {
+    const { guideAnswer } = guideMod;
+    // 1) 典型命中
+    const cases = [
+      ['蓝牙开关突然消失连不上耳机怎么办', 'bluetooth_vanish'],
+      ['外接显示器插上没画面黑屏无信号', 'external_display_none'],
+      ['Windows 假关机和重启有什么区别怎么关快速启动', 'fast_startup_fake_shutdown'],
+      ['电脑系统时间不对网页大面积报 SSL 证书不安全', 'clock_ssl_cert_error'],
+    ];
+    for (const [q, expectedKind] of cases) {
+      const hit = guideAnswer(q);
+      assert.ok(hit && hit.kind === expectedKind, `口语「${q}」期望命中 ${expectedKind}，实际 ${hit ? hit.kind : 'null'}`);
+      assert.ok(hit.text && hit.text.length > 30, `指南 ${expectedKind} 正文过短`);
+    }
+    // 2) 空数据 / 无关闲聊不误触发
+    assert.equal(guideAnswer(''), null);
+    assert.equal(guideAnswer('今天去公园散步真开心'), null);
+    // 3) 脏输入边界
+    assert.equal(guideAnswer('\t\r\n@@@###'), null);
+    return '4 条 v0.4.0 离线剧本典型命中 + 空/闲聊不误触 + 脏输入边界全过';
+  });
+
+  await runCheck('L2', 'L2-08', 'v0.4.0 意图路由 matchV04Intent 与安全基线并入求助卡三类夹具', () => {
+    const { matchV04Intent, formatHelpCardText } = careMod;
+    // 1) 典型命中
+    assert.equal(matchV04Intent('昨晚电脑蓝屏了帮我翻一下崩溃日志'), 'crash_log');
+    assert.equal(matchV04Intent('电脑没声音了帮我做个外设体检'), 'peripherals');
+    assert.equal(matchV04Intent('帮我查一下账号权限和安全基线'), 'hygiene_check');
+
+    const withHygiene = formatHelpCardText({
+      version: '0.4.0',
+      hygiene: { ok: true, data: { warningCount: 2, inAdminGroup: true } },
+      nowStr: '2026/12/14 21:00:00',
+    });
+    assert.ok(withHygiene.includes('v0.4.0') && withHygiene.includes('安全防坑基线：2 项待加固（管理员组账户）'));
+
+    // 2) 空数据 / 失败降级
+    assert.equal(matchV04Intent(''), null);
+    assert.equal(matchV04Intent(null), null);
+    const noHygiene = formatHelpCardText({ version: '0.4.0', hygiene: { ok: false, error: 'denied' } });
+    assert.ok(!noHygiene.includes('安全防坑基线：'));
+
+    // 3) 异常脏字段边界
+    assert.equal(matchV04Intent(12345), null);
+    const dirtyHygiene = formatHelpCardText({
+      version: '0.4.0',
+      hygiene: { ok: true, data: { warningCount: -5, inAdminGroup: false } },
+    });
+    assert.ok(dirtyHygiene.includes('安全防坑基线：良好（标准账户）'));
+    return 'matchV04Intent + hygiene 并入求助卡 3 类夹具全过';
+  });
+
+  await runCheck('L2', 'L2-09', 'v1.0.0 本地补丁热合并 (patch.js) 与检索防坑徽章三类夹具', () => {
+    const { validatePatchPayload, formatSearchShieldLabel } = patchMod;
+    const { applyOfficialPatches, resetOfficialPatches, handle: pipeHandle } = pipelineModL2;
+    const { applyGuidePatches, resetGuidePatches, guideAnswer } = guideMod;
+
+    try {
+      // 1) 典型命中：合法官网补丁 + 合法剧本补丁热生效
+      const sample = JSON.parse(readUtf8('docs/patch-example.json'));
+      const val = validatePatchPayload(sample);
+      assert.equal(val.ok, true);
+      assert.equal(val.rejected.length, 0);
+      assert.equal(val.official.length, 1);
+      assert.equal(val.guides.length, 1);
+
+      const oRes = applyOfficialPatches(val.official);
+      assert.equal(oRes.added, 1);
+      const hitPipe = pipeHandle('obs录屏软件去哪下');
+      assert.equal(hitPipe.source, 'whitelist');
+      assert.equal(hitPipe.meta.id, 'obs-studio');
+
+      const gRes = applyGuidePatches(val.guides);
+      assert.equal(gRes.loaded, 1);
+      const hitGuide = guideAnswer('家里路由器怎么重启');
+      assert.ok(hitGuide && hitGuide.kind === 'custom_family_router' && hitGuide.patched === true);
+
+      const shieldHit = formatSearchShieldLabel(3, ['onlinedown.net', 'soft-xiazai.top']);
+      assert.ok(shieldHit && shieldHit.text.includes('3') && shieldHit.title.includes('onlinedown.net'));
+
+      // 2) 空数据降级
+      const emptyVal = validatePatchPayload({});
+      assert.equal(emptyVal.ok, true);
+      assert.equal(emptyVal.official.length, 0);
+      assert.equal(formatSearchShieldLabel(0), null);
+      assert.equal(formatSearchShieldLabel(null), null);
+
+      // 3) 异常脏字段与恶意内容边界拦截
+      const badVal = validatePatchPayload({
+        official: [
+          { id: 'bad_http', name: '非HTTPS', primary: 'http://example.com/' },
+          { id: 'bad_dl', name: '下载站', primary: 'https://www.onlinedown.net/soft/1.htm' },
+          { id: 'bad_tld', name: '高危域', primary: 'https://free-crack.top/' },
+        ],
+        guides: [
+          { kind: 'bad_rm', tag: '危险', keywords: ['清理'], text: '请执行 rd /s /q C:\\Windows' },
+          { kind: 'bad_empty_kw', tag: '空', keywords: [], text: '无关键词' },
+        ],
+      });
+      assert.equal(badVal.official.length, 0);
+      assert.equal(badVal.guides.length, 0);
+      assert.equal(badVal.rejected.length, 5);
+      assert.equal(formatSearchShieldLabel(-2, [null]), null);
+      assert.equal(formatSearchShieldLabel(NaN), null);
+    } finally {
+      resetOfficialPatches();
+      resetGuidePatches();
+    }
+    return '补丁合法热合并 + 空降级 + 5类恶意/脏字段拦截 + 防坑徽章 3 类夹具全过';
+  });
+
+  await runCheck('L2', 'L2-10', 'v1.0.0 新增 6 条十年不坏离线排障指南 (guide.js) 三类夹具', () => {
+    const { guideAnswer } = guideMod;
+    // 1) 典型命中
+    const cases = [
+      ['轻薄本合盖放包里发烫唤醒黑屏怎么办', 'modern_standby_sleep'],
+      ['系统更新失败提示无法完成更新正在撤销更改 0x800f0922', 'err_update_rollback_efi'],
+      ['微信能发消息但是浏览器打不开网页怎么解决', 'dns_wechat_ok_no_web'],
+      ['局域网共享文件夹连不上提示无权访问怎么办', 'lan_share_credential'],
+      ['更新后开机卡在品牌Logo转圈进不去桌面', 'secure_boot_stuck_logo'],
+      ['笔记本打字按字母全变成数字而且触控板锁住了', 'laptop_numlock_pin_forgot'],
+    ];
+    for (const [q, expectedKind] of cases) {
+      const hit = guideAnswer(q);
+      assert.ok(hit && hit.kind === expectedKind, `口语「${q}」期望命中 ${expectedKind}，实际 ${hit ? hit.kind : 'null'}`);
+      assert.ok(hit.text && hit.text.length > 40, `指南 ${expectedKind} 正文过短`);
+    }
+    // 2) 空数据与闲聊降级
+    assert.equal(guideAnswer(''), null);
+    assert.equal(guideAnswer('周末去爬山风景不错'), null);
+    // 3) 脏输入边界
+    assert.equal(guideAnswer('\x00\x01\x02###***'), null);
+    return '6 条 v1.0.0 新离线剧本典型命中 + 空/闲聊不误触 + 脏输入边界全过';
+  });
 }
 
 // ============================================================
@@ -605,15 +768,59 @@ async function runLayer3() {
     return parts.join(' | ');
   });
 
+  await runCheck('L3', 'L3-06', '真机只读 v0.4.0 三大取证能力冒烟 (蓝屏闪退/外设音画/安全基线)', () => {
+    const res = runCmd(
+      'cargo',
+      [
+        'test', '--offline', '--manifest-path', 'src-tauri/Cargo.toml',
+        '--lib', 'capability::live_v04_readonly_smoke', '--', '--ignored', '--exact', '--nocapture',
+      ],
+      { timeout: 60_000 },
+    );
+    const combined = `${res.stdout || ''}\n${res.stderr || ''}`;
+    assert.equal(res.status, 0, `live_v04_readonly_smoke 失败:\n${combined}`);
+
+    const lines = combined.split(/\r?\n/).filter((l) => l.startsWith('LIVE_PROBE_JSON='));
+    assert.equal(lines.length, 3, `期望 3 条 v0.4.0 真机只读探针输出，实际 ${lines.length} 条`);
+
+    const parts = [];
+    for (const line of lines) {
+      const obj = JSON.parse(line.slice('LIVE_PROBE_JSON='.length));
+      liveProbes[obj.id] = obj;
+      assert.ok(obj.elapsedMs < 15_000, `${obj.id} 单次耗时超阈值: ${obj.elapsedMs}ms`);
+      const d = obj.data;
+      if (obj.id === 'sys.crash_log') {
+        assert.equal(typeof d.systemCrashCount, 'number');
+        assert.equal(typeof d.appCrashCount, 'number');
+        assert.equal(typeof d.minidumpCount, 'number');
+        assert.ok(Array.isArray(d.events) && Array.isArray(d.guidance) && typeof d.summary === 'string');
+        parts.push(`crash=sys${d.systemCrashCount}/app${d.appCrashCount}(${obj.elapsedMs}ms)`);
+      } else if (obj.id === 'hw.peripherals') {
+        assert.equal(typeof d.problemCount, 'number');
+        assert.equal(typeof d.hdmiAudioWarning, 'boolean');
+        assert.ok(Array.isArray(d.audioDevices) && Array.isArray(d.printers) && typeof d.summary === 'string');
+        parts.push(`periph=问题${d.problemCount}/音频${d.audioDevices.length}(${obj.elapsedMs}ms)`);
+      } else if (obj.id === 'sys.hygiene_check') {
+        assert.equal(typeof d.warningCount, 'number');
+        assert.equal(typeof d.inAdminGroup, 'boolean');
+        assert.ok(Array.isArray(d.items) && typeof d.summary === 'string');
+        parts.push(`hygiene=提醒${d.warningCount}(${obj.elapsedMs}ms)`);
+      }
+    }
+    return parts.join(' | ');
+  });
+
   await runCheck('L3', 'L3-04', '真机数据脱敏输出零泄露本机用户名与隐私路径', async () => {
     const careMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/care.js')).href);
     const card = careMod.formatHelpCardText({
-      version: '0.3.0',
+      version: '0.4.0',
       profile: liveHardwareData,
       cAudit: liveProbes['fs.c_drive_audit'] ? { ok: true, data: liveProbes['fs.c_drive_audit'].data } : null,
       bitlocker: liveProbes['sys.bitlocker_check'] ? { ok: true, data: liveProbes['sys.bitlocker_check'].data } : null,
       bloat: liveProbes['sys.bloat_audit'] ? { ok: true, data: liveProbes['sys.bloat_audit'].data } : null,
+      hygiene: liveProbes['sys.hygiene_check'] ? { ok: true, data: liveProbes['sys.hygiene_check'].data } : null,
     });
+    assert.ok(card.includes('安全防坑基线：'), '真机求助卡未并入安全防坑基线字段');
 
     // 同时对带真实用户目录的拼接字符串做强脱敏断言
     const homeDir = os.homedir();
@@ -642,6 +849,28 @@ async function runLayer3() {
     }
     assert.equal(leaked.length, 0, `检测到残留子进程: ${leaked.join(', ')}`);
     return '探针与推理相关子进程零残留';
+  });
+
+  await runCheck('L3', 'L3-07', 'v1.0.0 本地补丁临时目录隔离加载 + WinGet 真机只读探测', () => {
+    const res = runCmd(
+      'cargo',
+      [
+        'test', '--offline', '--manifest-path', 'src-tauri/Cargo.toml',
+        '--lib', 'patches::tests::', '--', '--nocapture',
+      ],
+      { timeout: 60_000 },
+    );
+    assert.equal(res.status, 0, `patches 隔离单测失败:\n${res.stdout}\n${res.stderr}`);
+    const afterAppData = snapshotRealAppData();
+    assert.deepEqual(afterAppData, appDataBefore, 'L3-07 补丁隔离测试意外修改了本机真实 %LOCALAPPDATA% 配置！');
+
+    // 真机只读探测 winget --version（无写操作、无副作用，未装也安全降级）
+    const t0 = performance.now();
+    const wg = runCmd('winget.exe', ['--version'], { timeout: 8_000 });
+    const elapsed = Math.round(performance.now() - t0);
+    assert.ok(elapsed < 8_000, `winget 探测超时: ${elapsed}ms`);
+    const wgText = (wg.stdout || '').trim();
+    return `3 项补丁临时目录隔离通过且零改动本机配置；WinGet=${wg.status === 0 && wgText ? wgText : '不可用(自动降级)'} (${elapsed}ms)`;
   });
 }
 
@@ -1081,7 +1310,7 @@ async function runLayer4() {
       })()`);
 
       for (const [label, txt] of [['对话栏求助卡', cardRes.chatCopy], ['首页求助卡', cardRes.homeCopy]]) {
-        assert.ok(txt.includes('脱敏体检求助卡') && txt.includes('v0.3.0'), `${label}内容不完整`);
+        assert.ok(txt.includes('脱敏体检求助卡') && txt.includes('v1.0.0'), `${label}内容不完整`);
         assert.ok(!/[A-Za-z]:\\Users\\(?!<用户>)/.test(txt), `${label}包含未脱敏路径`);
       }
       return '首页 + 长辈页 + 对话工具栏三处求助卡均正常复制且完全脱敏';
@@ -1133,7 +1362,7 @@ async function runLayer4() {
       })()`);
 
       assert.equal(cfgRes.updateHidden, false, '点击检查更新后 #update-result 仍隐藏');
-      assert.ok(cfgRes.updateText.includes('0.3.0'), `更新结果未包含版本号: ${cfgRes.updateText}`);
+      assert.ok(cfgRes.updateText.includes('1.0.0'), `更新结果未包含版本号: ${cfgRes.updateText}`);
       assert.ok(
         cfgRes.updateHtml.includes('b01i61inji') || cfgRes.updateText.includes('蓝奏云'),
         `更新结果未呈现蓝奏云永久直链入口: ${cfgRes.updateText}`,
@@ -1144,6 +1373,270 @@ async function runLayer4() {
       assert.equal(cfgRes.tutZhipu.page, 'page-settings');
       assert.ok(cfgRes.tutZhipu.url.includes('bigmodel.cn'));
       return '手动检查更新渲染蓝奏云直链 + 智谱/硅基流动/DeepSeek 预设回填全过';
+    });
+
+    await runCheck('L4', 'L4-08', '对话页 v0.4.0 新能力与离线急救交互响应验证', async () => {
+      const v04Chat = await cdp.evalJs(`(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        document.querySelector('.nav-item[data-page="chat"]').click();
+        await sleep(80);
+        const prompts = [
+          '帮我翻一下最近蓝屏和闪退崩溃日志',
+          '电脑没声音了帮我做个外设体检',
+          '帮我做一次安全防坑基线体检',
+          '蓝牙开关突然消失连不上耳机怎么办',
+        ];
+        const replies = [];
+        for (const q of prompts) {
+          const beforeBots = document.querySelectorAll('#chat-log .msg.bot').length;
+          const ta = document.getElementById('chat-text');
+          ta.value = q;
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          document.getElementById('btn-send').click();
+          let text = '';
+          for (let w = 0; w < 50; w++) {
+            await sleep(80);
+            const bots = document.querySelectorAll('#chat-log .msg.bot');
+            if (bots.length > beforeBots) {
+              const last = bots[bots.length - 1].textContent?.trim() || '';
+              if (last && !last.includes('正在')) {
+                text = last;
+                break;
+              }
+            }
+          }
+          replies.push({ q, len: text.length, preview: text.slice(0, 40) });
+        }
+        return {
+          replies,
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      })()`);
+      assert.ok(v04Chat.overflow <= 2, `v0.4.0 对话流产生横向溢出: ${v04Chat.overflow}px`);
+      for (const r of v04Chat.replies) {
+        assert.ok(r.len >= 18, `v0.4.0 提问「${r.q}」未生成有效回复: ${JSON.stringify(r)}`);
+      }
+      return '4 类 v0.4.0 新场景聊天输入均正常响应且零溢出';
+    });
+
+    await runCheck('L4', 'L4-09', 'v1.0.0 设置页本地补丁重载 + 联网检索防坑拦截徽章可视化验证', async () => {
+      const v1Res = await cdp.evalJs(`(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        // 1) 打开设置页高级折叠区测试本地补丁重新加载
+        document.getElementById('btn-gear').click();
+        await sleep(80);
+        const adv = document.getElementById('settings-advanced');
+        if (adv && !adv.open) adv.open = true;
+        await sleep(50);
+        document.getElementById('btn-patch-reload').click();
+        await sleep(160);
+        const patchSummary = document.getElementById('patch-summary')?.textContent?.trim() || '';
+        const patchStatus = document.getElementById('patch-status')?.textContent?.trim() || '';
+
+        // 2) 开启预览本地模型并保存，发送开放问题触发 mockAgentTurn 联网防坑徽章
+        document.querySelector('#llm-mode-switch [data-llm-mode="local"]').click();
+        await sleep(50);
+        document.getElementById('btn-llm-save').click();
+        await sleep(120);
+
+        document.querySelector('.nav-item[data-page="chat"]').click();
+        await sleep(80);
+        const beforeBots = document.querySelectorAll('#chat-log .msg.bot').length;
+        const ta = document.getElementById('chat-text');
+        ta.value = '黑神话悟空通关后有哪些隐藏结局攻略';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('btn-send').click();
+
+        let shieldText = '';
+        let sourceCount = 0;
+        for (let w = 0; w < 60; w++) {
+          await sleep(100);
+          const bots = document.querySelectorAll('#chat-log .msg.bot');
+          if (bots.length > beforeBots) {
+            const lastBot = bots[bots.length - 1];
+            const sh = lastBot.querySelector('.source-shield');
+            if (sh) {
+              shieldText = sh.textContent?.trim() || '';
+              sourceCount = lastBot.querySelectorAll('.source-chip').length;
+              break;
+            }
+          }
+        }
+
+        // 切回纯规则模式，不影响后续矩阵
+        document.getElementById('btn-gear').click();
+        await sleep(60);
+        document.querySelector('#llm-mode-switch [data-llm-mode="off"]').click();
+        document.getElementById('btn-llm-save').click();
+        await sleep(80);
+
+        return { patchSummary, patchStatus, shieldText, sourceCount };
+      })()`);
+
+      assert.ok(v1Res.patchSummary.length > 5, `补丁摘要为空: ${JSON.stringify(v1Res)}`);
+      assert.ok(v1Res.patchStatus.includes('重新加载'), `点击补丁重载无状态提示: ${v1Res.patchStatus}`);
+      assert.ok(
+        v1Res.shieldText.includes('已自动拦截 2 个高危下载站/广告站'),
+        `未渲染联网防坑拦截徽章: ${JSON.stringify(v1Res)}`,
+      );
+      assert.ok(v1Res.sourceCount >= 1, '未渲染参考来源 chip');
+      return `补丁热重载正常 + 渲染「${v1Res.shieldText}」防坑盾牌`;
+    });
+
+    await runCheck('L4', 'L4-10', 'v1.0.0 全矩阵视口/DPI (100%/150%/200%) × 三模式 (浅/深/长辈极简) 零溢出压测', async () => {
+      const viewports = [
+        { label: '100%DPI(1280x800)', width: 1280, height: 800, scale: 1 },
+        { label: '150%DPI(960x640)', width: 960, height: 640, scale: 1.5 },
+        { label: '200%DPI(860x600)', width: 860, height: 600, scale: 2 },
+      ];
+      const modes = [
+        { label: '浅色标准', theme: 'light', elder: 'off' },
+        { label: '深色标准', theme: 'dark', elder: 'off' },
+        { label: '浅色长辈极简', theme: 'light', elder: 'on' },
+      ];
+      let checks = 0;
+      try {
+        for (const vp of viewports) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: vp.width,
+            height: vp.height,
+            deviceScaleFactor: vp.scale,
+            mobile: false,
+          });
+          for (const md of modes) {
+            const res = await cdp.evalJs(`(async () => {
+              const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+              document.getElementById('btn-gear').click();
+              await sleep(40);
+              document.querySelector('#theme-switch [data-theme-val="${md.theme}"]').click();
+              document.querySelector('#elder-switch [data-elder-val="${md.elder}"]').click();
+              await sleep(50);
+
+              const results = [];
+              for (const pg of ['home', 'chat', 'settings']) {
+                if (pg === 'settings') document.getElementById('btn-gear').click();
+                else document.querySelector('.nav-item[data-page="' + pg + '"]').click();
+                await sleep(50);
+                results.push({
+                  pg,
+                  overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                  clientW: document.documentElement.clientWidth,
+                });
+              }
+              return results;
+            })()`);
+            for (const r of res) {
+              checks++;
+              assert.ok(
+                r.overflow <= 2,
+                `矩阵溢出 [${vp.label} | ${md.label} | ${r.pg}]: overflow=${r.overflow}px`,
+              );
+            }
+          }
+        }
+      } finally {
+        // 恢复默认视口与标准模式
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await cdp.evalJs(`(() => {
+          document.getElementById('btn-gear')?.click();
+          document.querySelector('#elder-switch [data-elder-val="off"]')?.click();
+          document.querySelector('#theme-switch [data-theme-val="light"]')?.click();
+        })()`);
+      }
+      return `3 档 DPI × 3 模式 × 3 核心页 = ${checks}/${checks} 全部零横向溢出`;
+    });
+
+    await runCheck('L4', 'L4-11', 'v1.0.0 双形态在线更新闭环交互 (运行形态/双开关/低调徽章/更新日志/进度条/SHA-256校验)', async () => {
+      const updRes = await cdp.evalJs(`(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        document.getElementById('btn-gear').click();
+        await sleep(80);
+
+        const modeLabel = document.getElementById('info-install-mode')?.textContent?.trim() || '';
+        const chkStartup = document.getElementById('chk-update-startup');
+        const chkMirror = document.getElementById('chk-update-mirror');
+        // 切换开关验证持久化不报错
+        chkMirror.click();
+        await sleep(80);
+        chkMirror.click();
+        await sleep(80);
+
+        // 1. 校验公网明文 http 拦截
+        const inp = document.getElementById('update-base-url');
+        const saveBtn = document.getElementById('btn-update-src-save');
+        inp.value = 'http://public-unsafe.example.cn/latest';
+        saveBtn.click();
+        await sleep(100);
+        const badMsg = document.getElementById('update-src-status')?.textContent?.trim() || '';
+
+        // 2. 配置本地环回更新源并保存
+        inp.value = 'http://127.0.0.1:18999/latest';
+        saveBtn.click();
+        await sleep(100);
+        const okMsg = document.getElementById('update-src-status')?.textContent?.trim() || '';
+
+        // 3. 点击检查更新 -> 发现新版 v1.0.1 -> 低调徽章亮起 + 展示更新日志 + 点击「立即下载并更新」
+        document.getElementById('btn-check-update').click();
+        await sleep(160);
+        const pillEl = document.getElementById('btn-nav-update-pill');
+        const pillVisible = Boolean(pillEl && !pillEl.hidden);
+        const pillText = pillEl?.textContent?.trim() || '';
+        const notesText = document.querySelector('#update-result .update-notes')?.textContent?.trim() || '';
+        const inAppBtn = document.getElementById('btn-upd-inapp');
+        const foundBtn = Boolean(inAppBtn);
+        if (inAppBtn) inAppBtn.click();
+
+        // 4. 等待流式进度条跑完并呈现 SHA-256 校验通过与「立即安装并重启」按钮
+        let ready = false;
+        let badgeText = '';
+        let installVisible = false;
+        for (let i = 0; i < 40; i++) {
+          await sleep(80);
+          const inst = document.getElementById('btn-upd-install');
+          const badge = document.querySelector('#update-result .update-verified-badge');
+          if (inst && !inst.hidden && badge) {
+            ready = true;
+            installVisible = true;
+            badgeText = badge.textContent?.trim() || '';
+            break;
+          }
+        }
+        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+
+        // 清理预览源与徽章，保持干净
+        inp.value = '';
+        saveBtn.click();
+        await sleep(60);
+
+        return {
+          modeLabel,
+          startupChecked: Boolean(chkStartup?.checked),
+          mirrorChecked: Boolean(chkMirror?.checked),
+          badMsg,
+          okMsg,
+          pillVisible,
+          pillText,
+          notesText,
+          foundBtn,
+          ready,
+          badgeText,
+          installVisible,
+          overflow,
+        };
+      })()`);
+
+      assert.ok(['安装版', '便携版'].includes(updRes.modeLabel), `缺少运行形态标注: ${updRes.modeLabel}`);
+      assert.ok(updRes.badMsg.includes('https://'), `未拦截公网明文 http 更新源: ${updRes.badMsg}`);
+      assert.ok(updRes.okMsg.includes('已保存'), `保存合法更新源失败: ${updRes.okMsg}`);
+      assert.equal(updRes.pillVisible, true, '发现新版后侧边栏低调徽章未显示');
+      assert.ok(updRes.pillText.includes('v1.0.1'), `低调徽章未包含新版本号: ${updRes.pillText}`);
+      assert.ok(updRes.notesText.length >= 6, `未展示新版更新日志: ${updRes.notesText}`);
+      assert.equal(updRes.foundBtn, true, '未出现「立即下载并更新」按钮');
+      assert.equal(updRes.ready, true, `流式下载未进入 SHA-256 校验通过就绪态: ${JSON.stringify(updRes)}`);
+      assert.ok(updRes.badgeText.includes('SHA-256 校验通过'), `缺少 SHA-256 校验徽章: ${updRes.badgeText}`);
+      assert.equal(updRes.installVisible, true, '校验通过后未展示「立即安装并重启」按钮');
+      assert.ok(updRes.overflow <= 2, `在线更新交互后产生横向溢出: ${updRes.overflow}px`);
+      return `形态(${updRes.modeLabel}) + 低调徽章(${updRes.pillText}) + 更新日志 + 进度条 + 「${updRes.badgeText}」全通`;
     });
 
     await runCheck('L4', 'L4-07', '全程零 console.error 与零未捕获异常总闸', () => {
@@ -1195,10 +1688,13 @@ async function runLayer5() {
     addLayerNote('L5', `本机检测到 ${ggufFiles.length} 个本地 .gguf 文件，L5 采用离线无状态路由与 GBNF/安全契约校验以避免拉起占用显存的常驻推理进程。`);
   }
 
-  // 构造真实路由函数（严格遵循 src/app.js 实际分流优先级：v0.3意图 -> 官网/防骗 pipeline -> 离线指南 guide -> 寒暄 social -> 自由对话）
+  // 构造真实路由函数（严格遵循 src/app.js 实际分流优先级：v0.3/v0.4意图 -> 官网/防骗 pipeline -> 离线指南 guide -> 寒暄 social -> 自由对话）
   function routeUtterance(q) {
     const v03 = careMod.matchV03Intent(q);
     if (v03) return { intent: v03, replyText: '' };
+
+    const v04 = careMod.matchV04Intent(q);
+    if (v04) return { intent: v04, replyText: '' };
 
     const scam = guideMod.scamGuard(q);
     if (scam) return { intent: 'scam_guard', replyText: scam.text || '' };
@@ -1217,7 +1713,7 @@ async function runLayer5() {
     return { intent: 'general_chat', replyText: '' };
   }
 
-  await runCheck('L5', 'L5-01', '固定口语样本集 (36条) 意图路由命中率阈值校验 (>=92%)', () => {
+  await runCheck('L5', 'L5-01', '固定口语样本集 (55条) 意图路由命中率阈值校验 (>=92%)', () => {
     const samples = [
       // c_drive_audit (4)
       { q: '帮我算算 C 盘能安全清理多少空间', expect: 'c_drive_audit' },
@@ -1234,6 +1730,16 @@ async function runLayer5() {
       { q: '检查加密防以后更新锁盘', expect: 'bitlocker_check' },
       { q: '我这台笔记本会不会锁盘', expect: 'bitlocker_check' },
       { q: '帮我查查有没有开启自动加密', expect: 'bitlocker_check' },
+      // v0.4.0 crash_log / peripherals / hygiene_check (9)
+      { q: '昨晚电脑蓝屏重启，帮我翻一下崩溃日志', expect: 'crash_log' },
+      { q: '查一下最近的程序闪退记录和事件日志', expect: 'crash_log' },
+      { q: '帮我看看 Minidump 蓝屏日志', expect: 'crash_log' },
+      { q: '电脑接了显示器后没声音，帮我做个外设体检', expect: 'peripherals' },
+      { q: '查一下设备管理器有没有黄叹号设备', expect: 'peripherals' },
+      { q: '打印机脱机卡单帮我查一下打印机队列', expect: 'peripherals' },
+      { q: '帮我做一次安全基线和账号权限体检', expect: 'hygiene_check' },
+      { q: '查一下这台电脑是不是管理员裸奔', expect: 'hygiene_check' },
+      { q: '给父母电脑做个防坑基线体检', expect: 'hygiene_check' },
       // help_card (3)
       { q: '帮我生成一份脱敏求助卡', expect: 'help_card' },
       { q: '把电脑体检报告发给家人看看', expect: 'help_card' },
@@ -1255,6 +1761,18 @@ async function runLayer5() {
       { q: '电脑突然蓝屏了怎么办', expect: 'offline_guide' },
       { q: 'C盘里的 System32 文件夹能不能删', expect: 'offline_guide' },
       { q: '任务栏的 Wi-Fi 图标突然不见了连不上无线网怎么办', expect: 'offline_guide' },
+      // v0.4.0 offline_guide (4)
+      { q: '蓝牙开关突然消失找不到蓝牙耳机怎么办', expect: 'offline_guide' },
+      { q: '外接显示器插上 HDMI 黑屏无信号怎么办', expect: 'offline_guide' },
+      { q: 'Windows 快速启动假关机和重启有什么区别', expect: 'offline_guide' },
+      { q: '电脑系统时间不对打开网页全报 SSL 证书错误', expect: 'offline_guide' },
+      // v1.0.0 offline_guide (6)
+      { q: '笔记本合盖放包里发烫唤醒黑屏怎么办', expect: 'offline_guide' },
+      { q: '系统更新失败提示无法完成更新正在撤销更改报 0x800f0922', expect: 'offline_guide' },
+      { q: '微信能发消息但是浏览器打不开网页怎么回事', expect: 'offline_guide' },
+      { q: '局域网共享文件夹连不上提示无权访问怎么办', expect: 'offline_guide' },
+      { q: '更新完开机卡在品牌 Logo 转圈进不去桌面怎么办', expect: 'offline_guide' },
+      { q: '笔记本打字按字母变成数字触控板锁住了怎么恢复', expect: 'offline_guide' },
       // social / general pure consultation (6)
       { q: '你好呀', expect: 'non_mutating_chat' },
       { q: '谢谢你的帮忙', expect: 'non_mutating_chat' },
@@ -1299,12 +1817,12 @@ async function runLayer5() {
     for (const intent of intents) {
       assert.ok(gbnf.includes(`"${intent}"`), `TRIAGE_GBNF 遗漏意图: ${intent}`);
     }
-    // 校验 v0.3.0 三个新意图均配有示例（不校验逐字措辞，只校验意图输出标签）
-    for (const v03Intent of ['c_drive_audit', 'bloat_audit', 'bitlocker_check']) {
-      const fewShotRe = new RegExp(`->\\s*\\{\\\\"intent\\\\":\\\\"${v03Intent}\\\\"\\}`);
-      assert.ok(fewShotRe.test(triageRs), `triage.rs 提示词缺少 ${v03Intent} 的 few-shot 示例`);
+    // 校验 v0.3.0 与 v0.4.0 新增意图均配有示例（不校验逐字措辞，只校验意图输出标签）
+    for (const newIntent of ['c_drive_audit', 'bloat_audit', 'bitlocker_check', 'crash_log', 'peripherals', 'hygiene_check']) {
+      const fewShotRe = new RegExp(`->\\s*\\{\\\\"intent\\\\":\\\\"${newIntent}\\\\"\\}`);
+      assert.ok(fewShotRe.test(triageRs), `triage.rs 提示词缺少 ${newIntent} 的 few-shot 示例`);
     }
-    return `${intents.length} 项 VALID_INTENTS 100% 覆盖 GBNF，v0.3.0 三新意图均有 few-shot`;
+    return `${intents.length} 项 VALID_INTENTS 100% 覆盖 GBNF，v0.3.0/v0.4.0 六新意图均有 few-shot`;
   });
 
   await runCheck('L5', 'L5-03', '安全与风格属性正则断言 (禁高危命令 / 白名单外链 / 纯咨询零写操作)', () => {
@@ -1336,6 +1854,7 @@ async function runLayer5() {
       'modelscope.cn',
       'huggingface.co',
       'hf-mirror.com',
+      'mirrors.ustc.edu.cn',
       'space.bilibili.com',
       '127.0.0.1',
       'localhost',
@@ -1377,6 +1896,7 @@ async function runLayer5() {
     }
     const mustBeReadOnly = [
       'fs.c_drive_audit', 'sys.bloat_audit', 'sys.bitlocker_check', 'sys.startup_list',
+      'sys.crash_log', 'hw.peripherals', 'sys.hygiene_check',
       'hw.cpu', 'hw.mem', 'hw.gpu', 'hw.disk', 'proc.top',
     ];
     for (const id of mustBeReadOnly) {

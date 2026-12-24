@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/Core-Rust-b7410e?style=flat-square&logo=rust&logoColor=white" alt="Rust Core" />
   <img src="https://img.shields.io/badge/Desktop-Tauri%20v2-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
-  <img src="https://img.shields.io/badge/Stage-Early%20Alpha-f59e0b?style=flat-square" alt="Early Stage" />
+  <img src="https://img.shields.io/badge/Stage-v1.0.0%20Stable-2ea44f?style=flat-square" alt="v1.0.0 Stable" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0 License" /></a>
   <a href="https://space.bilibili.com/178820690"><img src="https://img.shields.io/badge/Bilibili-Space-00A1D6?style=flat-square&logo=bilibili&logoColor=white" alt="Bilibili 主页" /></a>
 </p>
@@ -31,7 +31,7 @@
 
 <img src="docs/assets/hero-home.webp" alt="本地 AI 助手桌面界面预览" width="920" />
 
-<p><sub>轻量 Windows 桌面端（约 15 MB 安装包）· 支持浅色 / 深色双主题与长辈极简模式 · 早期开发阶段，欢迎提 Issue 反馈</sub></p>
+<p><sub>轻量 Windows 桌面端（约 15 MB 安装包）· 支持浅色 / 深色双主题与长辈极简模式 · v1.0.0 正式毕业稳定版，内置抗腐烂架构与外部 JSON 补丁热加载</sub></p>
 
 </div>
 
@@ -48,7 +48,7 @@
 
 **本地 AI 助手**是一个**有边界、讲人话的受控桌面 Agent**，围绕 **确定性优先、只读体检、操作前弹窗确认、不编造不越权** 四项原则构建：能用代码查清的直接读真实机器数据给结论；涉及下载与改文件必须说明后果、经本人点头再执行。
 
-> **早期版本说明**：本项目目前仍处于早期开发阶段（`v0.3.0`），能力覆盖和细节体验都在持续迭代中。如果在使用中遇到 Bug、误判或希望补充的常见软件官网与排查场景，欢迎直接提交 [Issue](https://github.com/SparkforDream/local-ai-helper-tauri/issues)。
+> **`v1.0.0` 正式毕业稳定版说明**：本项目已将规划的全部核心只读体检、离线急救剧本、三层抗腐烂安装回退链、本地 JSON 补丁热加载与联网防坑可视化全部整合定版，并通过五层自动化全量回归与多分辨率/DPI 矩阵验收。此后架构冻结进入长期免维护稳定期（仅修复严重 Bug），也可随时通过 [本地规则补丁规范](./docs/LOCAL_PATCH_GUIDE.md) 无须重装即可扩展官网与剧本。欢迎通过 [Issue](https://github.com/SparkforDream/local-ai-helper-tauri/issues) 反馈严重缺陷。
 
 **作者 B 站主页**：项目演示视频与后续更新动态同步发布在 [B 站个人主页（space.bilibili.com/178820690）](https://space.bilibili.com/178820690)，欢迎关注交流。
 
@@ -60,9 +60,9 @@
 
 | 下载渠道 | 文件 / 入口 | 说明 |
 | --- | --- | --- |
-| **GitHub Releases（推荐）** | [**`LocalAIHelper_0.3.0_x64-setup.exe`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 约 15 MB 单文件安装程序，内置精简版 Vulkan `llama-server` 推理引擎，Release 页面附完整 SHA-256 校验值 |
+| **GitHub Releases（推荐）** | [**`LocalAIHelper_1.0.0_x64-setup.exe`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 约 15 MB 单文件安装程序，内置精简版 Vulkan `llama-server` 推理引擎，Release 页面附完整 SHA-256 校验值 |
 | **国内直下镜像（蓝奏云）** | [**蓝奏云下载链接**](https://wwblz.lanzouu.com/b01i61inji)（提取码：`11`） | 浏览器直接下载，无客户端捆绑、不限速 |
-| **发行版源码包** | [**`code.zip`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 对应 `v0.3.0` 标签的完整源码快照，支持本地复现与自行编译 |
+| **发行版源码包** | [**`code.zip`**](https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest) | 对应 `v1.0.0` 标签的完整源码快照，支持本地复现与自行编译 |
 
 > **关于 Windows SmartScreen 提示**：由于个人开源安装包暂未购买商业代码签名证书，首次运行安装程序时 Windows 可能弹出「Windows 已保护你的电脑」拦截框；点击 **更多信息 → 仍要运行** 即可正常安装，也可拉取本仓库源码自行编译验证。
 
@@ -86,11 +86,12 @@
 | 能力模块 | 解决的痛点 | 核心机制与安全边界 |
 | --- | --- | --- |
 | **官网白名单与拼写容错** | 搜软件拼错字母误进李鬼站、踩捆绑安装包 | 内置经 HTTP 实测核验的常见软件官网白名单，结合编辑距离与中文变体容错；直接给出正版地址与常见避坑提示，不复述错字、不说教 |
-| **只读硬件与卡顿体检** | 看不懂硬件配置，搞不清电脑到底卡在内存、C 盘、自启动还是硬盘老化 | 绕过 Windows WMI `AdapterRAM` 4GB 溢出与核显共享内存虚高（`nvidia-smi` → 注册表 `qwMemorySize` → WMI 三级取值）；按内存空闲、C 盘余量、磁盘响应、磁盘忙度、CPU 降频五项硬阈值判因，并支持只读测算 C 盘可安全瘦身空间（微信/QQ/休眠/旧系统/大安装包）、审计流氓弹窗与计划任务、免管理员查 BitLocker 设备加密、查开机自启动、硬盘 SMART 健康与电池损耗 |
-| **四步安全安装编排** | 找不到官方下载按钮、不知道电脑是否已装过 | 支持 7-Zip、Steam、火绒安全、Everything、微信 5 款常见软件，执行「探测已装 → HTTPS 官网下载 → 体积与数字签名核验 → 本人确认后安装与启动核验」 |
+| **只读硬件与故障取证体检** | 看不懂硬件配置与系统日志，搞不清蓝屏闪退、外设没声音、C 盘爆满或弹窗来源 | 绕过 Windows WMI `AdapterRAM` 4GB 溢出与核显共享内存虚高；按五项硬阈值判卡顿，并支持免管理员只读翻查近 14 天蓝屏与程序闪退日志（`EventLog` + `Minidump`）、体检设备管理器黄叹号/HDMI 抢声音/打印机卡单、评估账号权限与安全基线、测算 C 盘瘦身空间、审计流氓弹窗与计划任务、预警 BitLocker 加密、查开机自启、硬盘 SMART 健康与电池损耗 |
+| **三层抗腐烂安全安装编排** | 找不到官方下载按钮、固定版本直链半年 404 失效、不知道是否已装过 | 支持 7-Zip、Steam、火绒安全、Everything、微信 5 款常见软件，先探测已装，再按「Layer 1 系统 WinGet（支持中科大索引源提示）→ Layer 2 官方 HTTPS + 强制 Authenticode 发行商签名核验 → Layer 3 已核验顶级根官网兜底」三层平滑回退 |
+| **本地外部 JSON 补丁热加载** | 长期不发新版也能补充新软件官网或家庭专属排障备忘 | 只读加载 `%LOCALAPPDATA%\local-ai-helper\patches\*.json` 热合并进官网白名单与离线剧本，双侧强制拦截非 HTTPS、黑名单下载站与破坏性命令；详见 [LOCAL_PATCH_GUIDE.md](./docs/LOCAL_PATCH_GUIDE.md) |
 | **受控 Agent 与权限制动** | 既想让 AI 帮查本机状态，又怕模型幻觉乱删文件 | 采用「模型拆待办 → Rust 权限制动 → 观察回喂 → 审计记录」闭环；纯咨询类问题自动屏蔽写操作；硬编码禁止格式化、强制递归删目录、关闭系统防护等高危操作 |
-| **四档分级联网检索** | 遇到冷门报错码或新软件，本地规则与小模型知识过时 | 支持关闭 / 内置免 Key（微软官方技术库 + 必应国内）/ 博查 / Tavily；内置强制安全过滤器屏蔽下载站、高危后缀与捆绑词，回答附可点击来源标签，断网静默降级 |
-| **新手应急、报错与防误删指引** | 遇到报错码、缺 DLL、打印机脱机或系统目录不知能否删除 | 内置报错码速查（`0xc000007b`、`0x80070005`、缺 DLL、常见蓝屏）、BitLocker 48 位恢复密钥找回、微信/QQ 搬家与文件过期、打开方式被劫持、长辈标准账户防线及系统目录防误删百科，支持一键复制脱敏体检求助卡发给家人 |
+| **联网检索 v2 与防坑可视化** | 遇到冷门报错码或新软件，口语太长搜不准、怕误点广告站 | 支持关闭 / 内置免 Key（微软官方技术库 + 必应国内）/ 博查 / Tavily；搜索前自动过滤口语废词提炼核心词，强制屏蔽下载站、高危后缀与捆绑词，回答来源条附带「已自动拦截 X 个高危下载站/广告站」绿色盾牌徽章，断网静默降级 |
+| **新手应急、报错与防误删指引** | 遇到报错码、缺 DLL、蓝牙/休眠/更新回滚/局域网共享/开机卡 Logo 或系统目录不知能否删除 | 内置 62 类零说教离线剧本：覆盖 `0xc000007b`/`0x80070005`/`0x800f0922`、缺 DLL、蓝牙消失、外接屏黑屏、合盖发烫与唤醒黑屏、微信能聊网页打不开、局域网共享凭据、开机卡 Logo 安全启动、小键盘错乱与忘记 PIN、假关机、时间错乱证书报错、BitLocker 48 位密钥、微信搬家、打开方式劫持、长辈标准账户防线及系统目录防误删百科，支持一键复制含安全基线的脱敏求助卡 |
 | **硬件五档匹配与模型托管** | 不知道自己电脑能跑多大本地模型，配环境门槛高 | 扣除驱动预留后按真实可用显存 / 内存自动划五档；支持一键断点续传下载魔搭镜像或导入本地 `.gguf`，内置 Vulkan `llama-server` 自动托管启停 |
 
 ---
@@ -164,14 +165,17 @@ local-ai-helper-tauri/
 │   ├── official.yaml         # 常见软件官网白名单与黑名单源数据
 │   └── runtime/              # 打包用内置 Vulkan llama-server（不入 Git）
 ├── docs/
-│   └── assets/               # README 界面预览图（WebP）
+│   ├── assets/               # README 界面预览图（WebP）
+│   ├── LOCAL_PATCH_GUIDE.md  # 本地外部 JSON 规则补丁编写规范
+│   └── patch-example.json    # 合法补丁模板样例
 ├── scripts/
 │   ├── build-knowledge.mjs   # YAML → src/lib/official.data.js 生成脚本
-│   └── verify-all.mjs        # 五层全量自动化回归验收脚本（27 项检查）
+│   ├── check-rules.mjs       # 官网库/配方/剧本/补丁模板自检工具（支持 --live 探测）
+│   └── verify-all.mjs        # 五层全量自动化回归与多视口/DPI 矩阵验收脚本
 ├── src/                      # 原生前端（首页 / 档位 / 网页引导 / 对话 / 硬件详情 / 设置）
 │   ├── index.html
 │   ├── app.js
-│   ├── lib/                  # api / care / pipeline / trust / typo / guide / format / tiers / social / delay / mock
+│   ├── lib/                  # api / care / patch / pipeline / trust / typo / guide / format / tiers / social / delay / mock
 │   └── styles/               # base / layout / pages
 └── src-tauri/
     ├── tauri.conf.json
@@ -182,7 +186,8 @@ local-ai-helper-tauri/
         ├── llm.rs            # 统一 OpenAI 兼容层（SSE 流式、思考链拆分与主动中断）
         ├── triage.rs         # 小模型 GBNF 约束分诊台
         ├── agent.rs          # 受控待办规划、权限制动、纯咨询拦截与操作审计
-        ├── search.rs         # 四档分级联网检索与下载站安全过滤器
+        ├── search.rs         # 四档分级联网检索 v2（口语去噪 + 下载站拦截计数）
+        ├── patches.rs        # 本地外部 JSON 规则补丁安全热加载器
         ├── download.rs       # 魔搭断点续传下载器、源切换与本地 .gguf 导入
         ├── runtime.rs        # 内置 llama-server 托管启停
         ├── history.rs        # 多会话本地持久化
@@ -197,10 +202,13 @@ local-ai-helper-tauri/
 **环境要求**：Windows 10 / 11 (x64)、Rust 工具链（1.77.2+）、Tauri CLI 2.x、Node.js（用于重新生成白名单数据与前端模块自测）。打包内置推理引擎前需将 Vulkan 版 `llama-server.exe` 及依赖 DLL 放入 `assets/runtime/`。
 
 ```powershell
-# 1. 运行五层全量回归验收（推荐，含 Rust 76 项单测 / JS 自测 / 只读冒烟 / 无头浏览器 UI 遍历）
+# 1. 运行五层全量回归验收（推荐，含 Rust 单测 / JS 自测 / 只读冒烟 / 无头浏览器多 DPI 矩阵）
 node scripts\verify-all.mjs
 
-# 2. 单独运行 Rust 单元测试（76 项通过，2 项只读/联网烟雾测试默认忽略）
+# 2. 运行内置规则自检工具（可追加 --live 批量探测官网 HTTPS 存活状态）
+node scripts\check-rules.mjs
+
+# 3. 单独运行 Rust 单元测试
 cargo test --manifest-path src-tauri\Cargo.toml
 
 # 3. 更新官网白名单生成文件（修改 assets/official.yaml 后执行）
@@ -228,11 +236,12 @@ cargo tauri build --bundles nsis
 
 ## 版本记录
 
+- **[`v1.0.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v1.0.0)**（正式毕业稳定版 · 长期免维护终态）：完整整合此前规划的 `v0.4.0`、`v0.5.0` 与 `v1.0.0` 全部能力——① **系统故障自动取证与外设异常体检**：新增近 14 天蓝屏与程序闪退日志人话翻译（`sys.crash_log`）、设备管理器黄叹号/HDMI 抢声音/打印机卡单外设体检（`hw.peripherals`）、账号权限与防护基线体检（`sys.hygiene_check`）并自动并入一键脱敏求助卡；② **三层抗腐烂长寿安装回退链**：升级 5 款安装配方为「WinGet 官方包（附中科大索引源指引）→ 官方 HTTPS + 强制 Authenticode 发行商签名核验 → 已核验顶级根官网兜底」；③ **本地外部 JSON 规则补丁热加载**：新增 `patches.rs` + `src/lib/patch.js` + 设置页热重载面板与 [LOCAL_PATCH_GUIDE.md](./docs/LOCAL_PATCH_GUIDE.md)，免重装即可安全扩展官网与剧本；④ **联网检索 v2 与防坑可视化**：搜索前自动过滤口语废词提炼关键词，回答来源条实时显示「已自动拦截 X 个高危下载站/广告站」安全盾徽章；⑤ **62 类离线急救剧本全补齐**：在 `v0.4.0` 蓝牙/外接屏/假关机/系统时间证书 4 类之上，再补齐合盖发烫唤醒黑屏、更新回滚 `0x800f0922`/EFI 止损、微信能聊网页打不开、局域网共享凭据、开机卡 Logo 安全启动、小键盘/触控板错乱与忘记 PIN 共 6 类十年不坏盲区；⑥ **开发者规则自检与全矩阵验收**：新增 `scripts/check-rules.mjs`，升级 `scripts/verify-all.mjs` 覆盖多视口/DPI（100%/150%/200%）× 三模式（浅色/深色/长辈极简）回归验收。
 - **[`v0.3.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v0.3.0)**：新增 C 盘安全瘦身算账、流氓弹窗与计划任务溯源、免管理员 BitLocker 自动加密预警 3 项只读体检；新增「长辈极简模式」6 卡一键首页与一键复制脱敏体检求助卡；新增设置页手动检查更新（永不自动弹窗）与低配页云端 API 预设直达；补齐 BitLocker 密钥、微信搬家过期、打开方式劫持与长辈标准账户防线 4 类离线急救指南。
 - **[`v0.2.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v0.2.0)**：新增开机自启动、硬盘 SMART 健康与电池损耗 3 项只读体检；大幅扩充打印机驱动、品牌电脑官网、输入法、网盘、效率与学术工具正版官网库；新增 25 类常见报错码、应急排查与系统目录防误删离线指南；四步安全安装扩充至 5 款（新增火绒安全、Everything、微信）；同步升级为 GNU AGPL-3.0 协议。
 - **[`v0.1.0`](https://github.com/SparkforDream/local-ai-helper-tauri/releases/tag/v0.1.0)**：首个公开发行版，包含只读硬件与五项卡顿体检、内置官网白名单与拼写容错、四步安全安装编排、受控 Agent 权限制动、四档分级联网检索、大字模式与流式中断，以及兼容 Windows PowerShell 5.1 的 NSIS 单文件中文安装包。
 
-> 本项目仍在早期持续迭代中，欢迎在 [Issues](https://github.com/SparkforDream/local-ai-helper-tauri/issues) 中反馈问题、补充常见软件官网或提出改进建议。
+> `v1.0.0` 起架构冻结进入长期免维护稳定期（仅修复严重 Bug）；如需在未来自行扩展官网或离线剧本，可直接参考 [LOCAL_PATCH_GUIDE.md](./docs/LOCAL_PATCH_GUIDE.md) 放置本地 JSON 补丁。
 
 ## License
 

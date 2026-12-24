@@ -1,0 +1,27 @@
+{
+  "official": [
+    {
+      "id": "obs-studio",
+      "name": "OBS Studio",
+      "aliases": ["obs", "obs录屏", "obs studio"],
+      "primary": "https://obsproject.com/",
+      "download": "https://obsproject.com/download",
+      "domain": "obsproject.com",
+      "alt": [],
+      "note": "开源免费录屏与直播工具，无广告无水印。",
+      "trap": [
+        "认准 obsproject.com，不要在中文下载站下捆绑版"
+      ],
+      "typoIsTrap": false
+    }
+  ],
+  "guides": [
+    {
+      "kind": "custom_family_router",
+      "tag": "本地补丁 · 家庭网络备忘",
+      "keywords": ["家里路由器", "光猫重启"],
+      "excludeKeywords": ["官网"],
+      "text": "家里断网先拔掉光猫和路由器电源，等 30 秒再插回；等指示灯稳定变绿后再重新连接 Wi-Fi。"
+    }
+  ]
+}

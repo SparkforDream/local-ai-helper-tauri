@@ -435,23 +435,203 @@ export const api = {
     return await invoke('history_save', { threads });
   },
 
-  // ── 手动检查更新（永不自动弹窗）──────────────
+  // ── 手动检查更新与软件内安全升级（永不自动弹窗）──
+  onUpdateProgress(cb) {
+    return listenEvent('app-update-progress', cb);
+  },
+
+  async updateConfigGet() {
+    if (!isTauri) {
+      let saved = {};
+      try {
+        const raw = localStorage.getItem('preview_update_cfg');
+        if (raw) saved = JSON.parse(raw);
+      } catch {}
+      return {
+        autoCheckOnStartup: saved.autoCheckOnStartup ?? true,
+        preferMirror: saved.preferMirror ?? true,
+        customBaseUrl: saved.customBaseUrl || '',
+        installMode: 'installed',
+        installModeLabel: '安装版',
+      };
+    }
+    return await invoke('update_config_get');
+  },
+
+  async updateConfigSave(config) {
+    if (!isTauri) {
+      const prev = await this.updateConfigGet();
+      const url = config?.customBaseUrl !== undefined
+        ? String(config.customBaseUrl || '').trim().replace(/\/+$/, '')
+        : prev.customBaseUrl;
+      if (url && !/^https:\/\//i.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url)) {
+        throw new Error('公网更新源必须使用 https://（仅本机 127.0.0.1 / localhost 联调允许 http://）');
+      }
+      const next = {
+        autoCheckOnStartup: config?.autoCheckOnStartup ?? prev.autoCheckOnStartup,
+        preferMirror: config?.preferMirror ?? prev.preferMirror,
+        customBaseUrl: url,
+        installMode: 'installed',
+        installModeLabel: '安装版',
+      };
+      try { localStorage.setItem('preview_update_cfg', JSON.stringify(next)); } catch {}
+      return next;
+    }
+    return await invoke('update_config_save', { config });
+  },
+
   async checkAppUpdate() {
     if (!isTauri) {
+      const cfg = await this.updateConfigGet();
+      if (cfg.customBaseUrl) {
+        return {
+          ok: true,
+          currentVersion: '1.0.0',
+          installMode: 'installed',
+          installModeLabel: '安装版',
+          latestVersion: '1.0.1',
+          latestTag: 'v1.0.1',
+          title: '本地 AI 助手 v1.0.1',
+          releaseNotes: '· 优化内置离线排障剧本命中率\n· 强化国内加速镜像自动回退与 SHA-256 校验提示',
+          hasUpdate: true,
+          canInAppUpdate: true,
+          sourceLabel: cfg.preferMirror ? 'GitHub Releases（优先国内加速镜像 · 预览）' : 'GitHub Releases（直连优先 · 预览）',
+          downloadUrl: `${cfg.customBaseUrl}/LocalAIHelper_1.0.1_x64-setup.exe`,
+          sumsUrl: `${cfg.customBaseUrl}/SHA256SUMS.txt`,
+          filename: 'LocalAIHelper_1.0.1_x64-setup.exe',
+          sha256: '8b6588503e5d685f73191cb31e3d7c7860da74b653339a03f4641909a73d8ab7',
+          totalBytes: 16167884,
+          releaseUrl: 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest',
+          lanzouUrl: 'https://wwblz.lanzouu.com/b01i61inji',
+          lanzouCode: '11',
+          summary: '发现新版本 v1.0.1（当前 v1.0.0 · 安装版），支持软件内下载并强制核验 SHA-256 后自动升级。',
+        };
+      }
       return {
         ok: true,
-        currentVersion: '0.3.0',
-        latestVersion: '0.3.0',
+        currentVersion: '1.0.0',
+        installMode: 'installed',
+        installModeLabel: '安装版',
+        latestVersion: '1.0.0',
         hasUpdate: false,
+        canInAppUpdate: false,
+        releaseNotes: '',
         releaseUrl: 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest',
         lanzouUrl: 'https://wwblz.lanzouu.com/b01i61inji',
         lanzouCode: '11',
-        summary: '当前为浏览器预览模式（v0.3.0），桌面端支持直连核对最新版。',
+        summary: '当前为浏览器预览模式（v1.0.0 · 安装版），桌面端支持直连 GitHub Releases 与国内镜像核对最新版。',
       };
     }
     return await invoke('check_app_update');
   },
+
+  async updateDownloadStart(input) {
+    if (!isTauri) {
+      startPreviewUpdateDownload(input);
+      return `开始模拟下载 ${input.filename}`;
+    }
+    return await invoke('update_download_start', { input });
+  },
+
+  async updateDownloadCancel() {
+    if (!isTauri) {
+      if (PREVIEW_UPDATE_TIMER) {
+        clearInterval(PREVIEW_UPDATE_TIMER);
+        PREVIEW_UPDATE_TIMER = null;
+        emitPreview('app-update-progress', { status: 'cancelled' });
+        return true;
+      }
+      return false;
+    }
+    return await invoke('update_download_cancel');
+  },
+
+  async updateInstallLaunch() {
+    if (!isTauri) {
+      return '浏览器预览模式：桌面端将停止本地引擎、启动已校验的中文 NSIS 安装向导并自动退出旧版。';
+    }
+    return await invoke('update_install_launch');
+  },
+
+  // ── v1.0.0 三层抗腐烂 WinGet 探测与本地规则补丁热加载 ──
+  async wingetStatus() {
+    if (!isTauri) {
+      return {
+        available: true,
+        version: 'v1.8.0 (预览模拟)',
+        ustcMirrorUrl: 'https://mirrors.ustc.edu.cn/winget-source',
+        ustcMirrorTip: '国内直连 WinGet 索引若卡顿，可选切中科大源或直接用核验官网。',
+      };
+    }
+    return await invoke('winget_status');
+  },
+
+  async patchesLoad() {
+    if (!isTauri) {
+      return {
+        ok: true,
+        dir: '%LOCALAPPDATA%\\local-ai-helper\\patches',
+        dirExists: false,
+        filesScanned: 0,
+        filesLoaded: 0,
+        official: [],
+        guides: [],
+        rejectedCount: 0,
+        warnings: [],
+      };
+    }
+    return await invoke('patches_load');
+  },
+
+  async patchesOpenDir() {
+    if (!isTauri) {
+      return '%LOCALAPPDATA%\\local-ai-helper\\patches（浏览器预览模式）';
+    }
+    return await invoke('patches_open_dir');
+  },
 };
+
+let PREVIEW_UPDATE_TIMER = null;
+
+function startPreviewUpdateDownload(input) {
+  if (PREVIEW_UPDATE_TIMER) clearInterval(PREVIEW_UPDATE_TIMER);
+  const total = Number(input?.totalBytes) || 16_153_781;
+  let loaded = 0;
+  emitPreview('app-update-progress', {
+    status: 'downloading',
+    version: input?.version || '1.0.1',
+    downloadedBytes: 0,
+    totalBytes: total,
+    speedBps: 12_500_000,
+    percent: 0,
+  });
+  PREVIEW_UPDATE_TIMER = setInterval(() => {
+    loaded += Math.ceil(total / 4);
+    if (loaded >= total) {
+      clearInterval(PREVIEW_UPDATE_TIMER);
+      PREVIEW_UPDATE_TIMER = null;
+      emitPreview('app-update-progress', {
+        status: 'ready',
+        version: input?.version || '1.0.1',
+        downloadedBytes: total,
+        totalBytes: total,
+        speedBps: 0,
+        percent: 100,
+        sha256: input?.expectedSha256 || 'd5e4167ee2719115a4048f7492afe8fc74a0b278a4edec412337a705a5557f50',
+        filePath: '%TEMP%\\local-ai-helper-update\\LocalAIHelper_1.0.1_x64-setup.exe',
+      });
+    } else {
+      emitPreview('app-update-progress', {
+        status: 'downloading',
+        version: input?.version || '1.0.1',
+        downloadedBytes: loaded,
+        totalBytes: total,
+        speedBps: 12_500_000,
+        percent: Math.round((loaded / total) * 1000) / 10,
+      });
+    }
+  }, 90);
+}
 
 function startPreviewDownload(tier) {
   if (PREVIEW_DL_TIMERS.has(tier)) return;
@@ -480,7 +660,7 @@ function startPreviewDownload(tier) {
 }
 
 // ── 浏览器预览用 Agent 流式演示（用于界面自测）────────
-async function mockAgentTurn(streamId, messages, permission) {
+async function mockAgentTurn(streamId, messages, permission, webSearch = true) {
   const last = (messages[messages.length - 1]?.content || '').trim();
   const wants123 = /123/.test(last) && /(建|创|删)/.test(last);
 
@@ -495,6 +675,18 @@ async function mockAgentTurn(streamId, messages, permission) {
       await new Promise((r) => setTimeout(r, 80));
       emitPreview('llm-stream', { streamId, kind: 'content', delta: c });
     }
+    const sources = webSearch
+      ? [
+          {
+            title: 'Microsoft Learn 官方故障排查指南',
+            url: 'https://learn.microsoft.com/zh-cn/windows/',
+            domain: 'learn.microsoft.com',
+            snippet: '官方安全排查建议。',
+            trust: '官方/权威',
+            engine: '微软官方库',
+          },
+        ]
+      : null;
     return {
       ok: true,
       kind: 'chat',
@@ -502,6 +694,11 @@ async function mockAgentTurn(streamId, messages, permission) {
       thinking: thinkParts.join(''),
       model: 'preview',
       latencyMs: 420,
+      sources,
+      searchEngine: webSearch ? '微软官方库+必应国内' : null,
+      searchBlockedCount: webSearch ? 2 : 0,
+      searchBlockedDomains: webSearch ? ['www.onlinedown.net', 'soft-xiazai.top'] : null,
+      searchCleanedQuery: webSearch ? last : null,
     };
   }
 

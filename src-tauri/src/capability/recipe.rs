@@ -54,11 +54,17 @@ pub struct Recipe {
     pub verify_reg: Option<&'static str>,
     /// 安装参数。None 表示需要用户手动交互安装
     pub install_args: Option<&'static [&'static str]>,
+    /// Layer 1: WinGet 官方白名单包 ID（防固定直链腐烂）
+    pub winget_id: &'static str,
+    /// Layer 3: 已核验顶级品牌根官网终极兜底入口（必须 https）
+    pub official_url: &'static str,
+    /// Layer 2: Authenticode 数字签名发行商白名单关键词
+    pub expected_signers: &'static [&'static str],
     /// 给用户看的说明，说明这一步要干什么
     pub note: &'static str,
 }
 
-/// 5 款实测验证过的四步安装配方，全部只走官方 HTTPS 直链。
+/// 5 款实测验证过的三层抗腐烂安装配方（WinGet → 滚动 HTTPS + 签名校验 → 顶级根官网兜底）。
 pub const RECIPES: &[Recipe] = &[
     Recipe {
         id: "steam",
@@ -75,6 +81,9 @@ pub const RECIPES: &[Recipe] = &[
         verify_reg: Some(r"HKCU\Software\Valve\Steam"),
         // Steam 没有可靠的静默安装参数，必须让用户自己点
         install_args: None,
+        winget_id: "Valve.Steam",
+        official_url: "https://store.steampowered.com/about/",
+        expected_signers: &["Valve"],
         note: "Steam 装的时候会问装到哪个盘，建议装到空间大的那个。",
     },
     Recipe {
@@ -83,11 +92,14 @@ pub const RECIPES: &[Recipe] = &[
         url: "https://www.7-zip.org/a/7z2501-x64.exe",
         filename: "7z2501-x64.exe",
         size: 1_600_000,
-        size_range: None,
+        size_range: Some((1_200_000, 4_000_000)),
         verify_paths: &[r"C:\Program Files\7-Zip\7zFM.exe"],
         verify_reg: None,
         // 7-Zip 支持 /S 静默安装
         install_args: Some(&["/S"]),
+        winget_id: "7zip.7zip",
+        official_url: "https://www.7-zip.org/download.html",
+        expected_signers: &["Igor Pavlov", "7-Zip"],
         note: "7-Zip 可以静默装，不用你点。",
     },
     Recipe {
@@ -103,6 +115,9 @@ pub const RECIPES: &[Recipe] = &[
         ],
         verify_reg: Some(r"HKLM\SOFTWARE\Huorong\Sysdiag"),
         install_args: None,
+        winget_id: "Huorong.Sysdiag",
+        official_url: "https://www.huorong.cn/",
+        expected_signers: &["Huorong", "火绒", "Beijing Huorong"],
         note: "火绒安装界面清爽无捆绑，打开后按提示点「极速安装」即可。",
     },
     Recipe {
@@ -111,13 +126,16 @@ pub const RECIPES: &[Recipe] = &[
         url: "https://www.voidtools.com/Everything-1.4.1.1032.x64-Setup.exe",
         filename: "Everything-1.4.1.1032.x64-Setup.exe",
         size: 1_998_736,
-        size_range: None,
+        size_range: Some((1_400_000, 5_000_000)),
         verify_paths: &[
             r"C:\Program Files\Everything\Everything.exe",
             r"C:\Program Files (x86)\Everything\Everything.exe",
         ],
         verify_reg: Some(r"HKLM\SOFTWARE\voidtools\Everything"),
         install_args: None,
+        winget_id: "voidtools.Everything",
+        official_url: "https://www.voidtools.com/",
+        expected_signers: &["voidtools", "David Carpenter"],
         note: "Everything 安装向导支持中文，一路默认下一步即可，装完秒搜全盘文件。",
     },
     Recipe {
@@ -126,7 +144,7 @@ pub const RECIPES: &[Recipe] = &[
         url: "https://dldir1v6.qq.com/weixin/Universal/Windows/WeChatWin_4.2.1.exe",
         filename: "WeChatWin_4.2.1.exe",
         size: 269_963_808,
-        size_range: None,
+        size_range: Some((180_000_000, 450_000_000)),
         verify_paths: &[
             r"C:\Program Files\Tencent\Weixin\Weixin.exe",
             r"C:\Program Files\Tencent\WeChat\WeChat.exe",
@@ -134,9 +152,128 @@ pub const RECIPES: &[Recipe] = &[
         ],
         verify_reg: Some(r"HKCU\Software\Tencent\Weixin"),
         install_args: None,
+        winget_id: "Tencent.WeChat",
+        official_url: "https://pc.weixin.qq.com/",
+        expected_signers: &["Tencent", "腾讯"],
         note: "安装时可点「更多选项」把安装路径和聊天文件改到 D 盘，省下 C 盘空间。",
     },
 ];
+
+pub const USTC_WINGET_MIRROR: &str = "https://mirrors.ustc.edu.cn/winget-source";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetStatus {
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub ustc_mirror_url: String,
+    pub ustc_mirror_tip: String,
+}
+
+/// 免管理员探测本机是否具备 Windows 官方包管理器 winget。
+pub fn probe_winget_status() -> WingetStatus {
+    let mut cmd = Command::new("winget.exe");
+    cmd.arg("--version");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let (available, version) = match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            (!v.is_empty(), if v.is_empty() { None } else { Some(v) })
+        }
+        _ => (false, None),
+    };
+
+    WingetStatus {
+        available,
+        version,
+        ustc_mirror_url: USTC_WINGET_MIRROR.to_string(),
+        ustc_mirror_tip: "国内直连 WinGet 索引若卡顿，可在终端将 winget 源切至中科大镜像 mirrors.ustc.edu.cn/winget-source，或直接点「官方直链 / 打开核验官网」。".into(),
+    }
+}
+
+/// 纯函数：核验 Authenticode 签名主题是否命中发行商白名单。
+pub fn signer_matches(subject: &str, expected: &[&str]) -> bool {
+    let sub = subject.trim().to_lowercase();
+    if sub.is_empty() || expected.is_empty() {
+        return false;
+    }
+    expected
+        .iter()
+        .any(|kw| !kw.trim().is_empty() && sub.contains(&kw.trim().to_lowercase()))
+}
+
+/// 纯函数：三层抗腐烂安装策略决策器（WinGet → 滚动 HTTPS + 签名校验 → 顶级根官网兜底）。
+pub fn plan_install_fallback(
+    r: &Recipe,
+    winget_available: bool,
+    https_download_ok: bool,
+    signature_ok: bool,
+) -> Value {
+    let chain = ["winget", "https_signed", "official_portal"];
+    if winget_available && !r.winget_id.trim().is_empty() {
+        return json!({
+            "activeTier": "winget",
+            "tierIndex": 1,
+            "wingetId": r.winget_id,
+            "officialUrl": r.official_url,
+            "fallbackChain": chain,
+            "reason": format!("本机可用 WinGet，优先通过官方包标识 {} 安装，自动跟踪最新版本。", r.winget_id),
+        });
+    }
+    if https_download_ok && signature_ok {
+        return json!({
+            "activeTier": "https_signed",
+            "tierIndex": 2,
+            "wingetId": r.winget_id,
+            "officialUrl": r.official_url,
+            "fallbackChain": chain,
+            "reason": format!("WinGet 不可用，已回退到官方 HTTPS 入口并完成数字签名校验。"),
+        });
+    }
+    json!({
+        "activeTier": "official_portal",
+        "tierIndex": 3,
+        "wingetId": r.winget_id,
+        "officialUrl": r.official_url,
+        "fallbackChain": chain,
+        "reason": format!("自动下载或签名校验未通过，已安全降级到已核验顶级根官网 {}。", r.official_url),
+    })
+}
+
+/// Layer 1: 使用白名单 winget_id 启动交互式/受控安装（严禁外部注入包名）。
+pub fn step_install_winget(id: &str) -> Result<Value, String> {
+    let r = find(id).ok_or_else(|| format!("没有 {id} 的安装配方"))?;
+    let wg = probe_winget_status();
+    if !wg.available {
+        return Err("本机未安装或未启用 WinGet，已准备切换官方直链或核验官网。".into());
+    }
+    let mut cmd = Command::new("winget.exe");
+    cmd.args([
+        "install",
+        "--id",
+        r.winget_id,
+        "-e",
+        "--accept-source-agreements",
+        "--accept-package-agreements",
+    ]);
+    match cmd.spawn() {
+        Ok(child) => Ok(json!({
+            "launched": true,
+            "tier": "winget",
+            "wingetId": r.winget_id,
+            "pid": child.id(),
+            "needUserAction": true,
+            "message": format!(
+                "已通过系统 WinGet 启动 {}（{}）安装。\n如弹出系统权限确认窗口请点「是」；若国内网络拉取缓慢，也可点下方直接打开核验官网。",
+                r.name, r.winget_id
+            ),
+        })),
+        Err(e) => Err(format!("启动 WinGet 安装失败：{e}")),
+    }
+}
 
 pub fn find(id: &str) -> Option<&'static Recipe> {
     RECIPES.iter().find(|r| r.id == id)
@@ -304,12 +441,17 @@ pub fn step2_verify(args: &Args) -> Result<Value, String> {
         }
     };
 
-    // 数字签名：滚动直链强制要求 Valid，固定版本禁止 Invalid。
-    let sig = check_signature(&p);
-    let sig_ok = if r.size_range.is_some() {
-        sig == "Valid"
+    // 数字签名：强制 Authenticode Valid + 发行商白名单（7-Zip 官方原版未签时特殊保留非 Invalid 兼容）。
+    let (sig, signer_subject) = check_signature_info(&p);
+    let signer_ok = if sig == "Valid" {
+        signer_subject.is_empty() || signer_matches(&signer_subject, r.expected_signers)
     } else {
-        sig != "Invalid"
+        r.id == "7zip" && sig == "NotSigned"
+    };
+    let sig_ok = if r.id == "7zip" {
+        sig == "Valid" || sig == "NotSigned"
+    } else {
+        sig == "Valid" && signer_ok
     };
 
     Ok(json!({
@@ -318,13 +460,22 @@ pub fn step2_verify(args: &Args) -> Result<Value, String> {
         "actualBytes": bytes,
         "expectedBytes": r.size,
         "signature": sig,
-        "detail": size_detail,
+        "signerSubject": signer_subject,
+        "signerOk": signer_ok,
+        "officialUrl": r.official_url,
+        "detail": if !size_ok {
+            size_detail
+        } else if !sig_ok {
+            format!("数字签名未通过核验（状态：{sig}），建议直接打开核验官网下载")
+        } else {
+            size_detail
+        },
     }))
 }
 
-fn check_signature(path: &Path) -> String {
+fn check_signature_info(path: &Path) -> (String, String) {
     let script = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; $s.Status.ToString()",
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s = Get-AuthenticodeSignature -LiteralPath '{}'; @{{status=$s.Status.ToString(); subject=if($s.SignerCertificate){{$s.SignerCertificate.Subject}}else{{''}}}} | ConvertTo-Json -Compress",
         path.display().to_string().replace('\'', "''")
     );
     for exe in ["powershell.exe", "pwsh.exe"] {
@@ -335,13 +486,25 @@ fn check_signature(path: &Path) -> String {
         if let Ok(o) = cmd.output() {
             if o.status.success() {
                 let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if !t.is_empty() {
-                    return t;
+                if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    let st = v
+                        .get("status")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("Unknown")
+                        .to_string();
+                    let sub = v
+                        .get("subject")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !st.is_empty() {
+                        return (st, sub);
+                    }
                 }
             }
         }
     }
-    "Unknown".into()
+    ("Unknown".into(), String::new())
 }
 
 // ─────────────────────────────────────────── ③ 安装
@@ -432,6 +595,9 @@ pub fn list(_: &Args) -> Result<Value, String> {
                 "name": r.name,
                 "sizeMB": (r.size as f64 / 1_048_576.0 * 10.0).round() / 10.0,
                 "silent": r.install_args.is_some(),
+                "wingetId": r.winget_id,
+                "officialUrl": r.official_url,
+                "fallbackChain": ["winget", "https_signed", "official_portal"],
                 "note": r.note,
             })
         })
@@ -507,6 +673,48 @@ mod tests {
                 assert!(r.get(k).is_some(), "已安装时缺字段 {k}");
             }
         }
+    }
+
+    #[test]
+    fn 所有配方具备完整三层抗腐烂字段() {
+        for r in RECIPES {
+            assert!(!r.winget_id.is_empty() && r.winget_id.contains('.'), "{} 缺少合法 winget_id", r.id);
+            assert!(r.official_url.starts_with("https://"), "{} 缺少 https 根官网兜底", r.id);
+            assert!(!r.expected_signers.is_empty(), "{} 缺少发行商签名白名单", r.id);
+        }
+    }
+
+    #[test]
+    fn 三层抗腐烂安装回退链覆盖命中与降级边界() {
+        let steam = find("steam").unwrap();
+        // 1. 典型命中：WinGet 可用
+        let t1 = plan_install_fallback(steam, true, true, true);
+        assert_eq!(t1["activeTier"], "winget");
+        assert_eq!(t1["tierIndex"], 1);
+        assert_eq!(t1["wingetId"], "Valve.Steam");
+
+        // 2. 降级：无 WinGet，但滚动 HTTPS + 签名通过
+        let t2 = plan_install_fallback(steam, false, true, true);
+        assert_eq!(t2["activeTier"], "https_signed");
+        assert_eq!(t2["tierIndex"], 2);
+
+        // 3. 异常/脏边界：无 WinGet 且签名失败或下载失败 → 兜底顶级根官网
+        let t3 = plan_install_fallback(steam, false, true, false);
+        assert_eq!(t3["activeTier"], "official_portal");
+        assert_eq!(t3["tierIndex"], 3);
+        assert_eq!(t3["officialUrl"], "https://store.steampowered.com/about/");
+
+        let t4 = plan_install_fallback(steam, false, false, false);
+        assert_eq!(t4["activeTier"], "official_portal");
+    }
+
+    #[test]
+    fn 数字签名发行商匹配与脏字段边界() {
+        assert!(signer_matches("CN=Valve Corp., O=Valve Corp., L=Bellevue", &["Valve"]));
+        assert!(signer_matches("CN=Tencent Technology(Shenzhen) Company Limited", &["Tencent", "腾讯"]));
+        assert!(!signer_matches("CN=Fake Download Manager Ltd", &["Valve"]));
+        assert!(!signer_matches("", &["Valve"]));
+        assert!(!signer_matches("CN=Valve", &[]));
     }
 }
 

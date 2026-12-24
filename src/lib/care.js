@@ -34,11 +34,12 @@ export function sanitizeUserPaths(text) {
 }
 
 export function formatHelpCardText({
-  version = '0.3.0',
+  version = '0.4.0',
   profile = null,
   cAudit = null,
   bitlocker = null,
   bloat = null,
+  hygiene = null,
   nowStr = new Date().toLocaleString('zh-CN'),
 } = {}) {
   const lines = [
@@ -85,6 +86,11 @@ export function formatHelpCardText({
       : '';
     lines.push(`弹窗/全家桶体检：${n === 0 ? '未检出常见全家桶' : `检出 ${n} 处嫌疑项${names ? `（${names}）` : ''}`}`);
   }
+  if (hygiene && hygiene.ok && hygiene.data) {
+    const w = Number.isFinite(Number(hygiene.data.warningCount)) ? Math.max(0, Number(hygiene.data.warningCount)) : 0;
+    const roleText = hygiene.data.inAdminGroup ? '管理员组账户' : '标准账户';
+    lines.push(`安全防坑基线：${w === 0 ? `良好（${roleText}）` : `${w} 项待加固（${roleText}）`}`);
+  }
   lines.push('（已自动脱敏，不含本机用户名、个人文件夹名与账号密钥）');
   return sanitizeUserPaths(lines.join('\n'));
 }
@@ -103,6 +109,21 @@ export function matchV03Intent(q) {
   }
   if (/(查.*(bitlocker|设备加密|加密)|有没有.*(开|开启).*(bitlocker|设备加密|自动加密)|会不?会.*锁盘|检查.*加密)/.test(t)) {
     return 'bitlocker_check';
+  }
+  return null;
+}
+
+export function matchV04Intent(q) {
+  const t = String(q ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  if (/(崩溃日志|蓝屏日志|闪退日志|事件日志|minidump|翻.*(蓝屏|闪退|崩溃)|查.*(蓝屏|闪退|崩溃).*记录|最近.*(蓝屏|闪退|崩溃).*原因)/.test(t)) {
+    return 'crash_log';
+  }
+  if (/(外设体检|查.*外设|设备管理器.*黄叹号|黄叹号.*设备|电脑没声音.*查|没声音.*体检|hdmi.*没声音|打印机.*(队列|卡单|脱机).*查|体检.*(外设|声音|打印机))/.test(t)) {
+    return 'peripherals';
+  }
+  if (/(安全基线|防坑基线|防坑体检|账号权限.*体检|管理员裸奔|查.*安全基线|电脑防护.*体检)/.test(t)) {
+    return 'hygiene_check';
   }
   return null;
 }

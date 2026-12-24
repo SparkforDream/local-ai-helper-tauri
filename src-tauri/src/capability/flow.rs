@@ -146,18 +146,58 @@ pub fn start(recipe_id: &str) -> FlowState {
         };
     }
 
-    // 没装过，可以开始下载
-    FlowState {
-        recipe: recipe_id.to_string(),
-        stage: Stage::NeedDownload,
-        say: format!(
-            "{} 还没装。安装包 {:.1}MB，我现在下。\n{}",
+    // 没装过，按三层抗腐烂回退链给出选项（WinGet → 官方直链+签名校验 → 顶级根官网兜底）
+    let wg = super::recipe::probe_winget_status();
+    build_need_download_state(r, &wg)
+}
+
+/// 纯函数：根据 WinGet 探测结果构建三层抗腐烂待下载状态（供状态机与快速单测共用）。
+pub fn build_need_download_state(
+    r: &'static super::recipe::Recipe,
+    wg: &super::recipe::WingetStatus,
+) -> FlowState {
+    let plan = super::recipe::plan_install_fallback(r, wg.available, true, true);
+    let mut actions = Vec::new();
+    let say = if wg.available {
+        actions.push(act("winget", "用 WinGet 官方安装（推荐）"));
+        actions.push(act("download", "官方直链下载"));
+        actions.push(Action {
+            id: format!("open_url:{}", r.official_url),
+            label: "打开核验官网".to_string(),
+        });
+        format!(
+            "{} 还没装。优先支持系统 WinGet 安装（自动跟踪新版），也提供官方直链（约 {:.1}MB，带数字签名校验）或直接打开核验官网。\n{}",
             r.name,
             r.size as f64 / 1_048_576.0,
             r.note
-        ),
-        actions: vec![act("download", "开始下载")],
-        facts: json!({ "sizeBytes": r.size }),
+        )
+    } else {
+        actions.push(act("download", "开始官方直链下载"));
+        actions.push(Action {
+            id: format!("open_url:{}", r.official_url),
+            label: "打开核验官网".to_string(),
+        });
+        format!(
+            "{} 还没装。安装包约 {:.1}MB（下载后强制数字签名校验），也可以直接打开核验官网手动下载。\n{}",
+            r.name,
+            r.size as f64 / 1_048_576.0,
+            r.note
+        )
+    };
+
+    FlowState {
+        recipe: r.id.to_string(),
+        stage: Stage::NeedDownload,
+        say,
+        actions,
+        facts: json!({
+            "sizeBytes": r.size,
+            "wingetAvailable": wg.available,
+            "wingetId": r.winget_id,
+            "officialUrl": r.official_url,
+            "fallbackPlan": plan,
+            "ustcMirrorUrl": wg.ustc_mirror_url,
+        }),
     }
 }
 
@@ -168,7 +208,45 @@ pub fn advance(state: &FlowState, action: &str) -> FlowState {
     };
 
     match (state.stage, action) {
-        // 用户点了下载
+        // Layer 1: WinGet 官方包管理器安装（失败自动回退到直链或核验官网）
+        (Stage::NeedDownload, "winget") => match super::recipe::step_install_winget(&state.recipe) {
+            Ok(v) => {
+                let msg = v
+                    .get("message")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("已启动 WinGet 安装。");
+                FlowState {
+                    recipe: state.recipe.clone(),
+                    stage: Stage::AwaitingUser,
+                    say: format!("{msg}\n\n装完点下面让我检查一下；若拉取较慢，也可改点「打开核验官网」。"),
+                    actions: vec![
+                        act("check", "装好了，帮我看看"),
+                        Action {
+                            id: format!("open_url:{}", r.official_url),
+                            label: "打开核验官网".to_string(),
+                        },
+                        act("cancel", "算了"),
+                    ],
+                    facts: v,
+                }
+                .with_pending(true)
+            }
+            Err(e) => FlowState {
+                recipe: state.recipe.clone(),
+                stage: Stage::NeedDownload,
+                say: format!("WinGet 暂不可用（{e}），已自动回退到第 2/3 层方案：可改走官方直链下载，或直接打开核验官网。"),
+                actions: vec![
+                    act("download", "改走官方直链下载"),
+                    Action {
+                        id: format!("open_url:{}", r.official_url),
+                        label: "直接打开核验官网".to_string(),
+                    },
+                ],
+                facts: json!({ "wingetError": e, "officialUrl": r.official_url }),
+            },
+        },
+
+        // Layer 2: 用户点了官方直链下载（失败或签名不通过时自动回退 Layer 3 核验官网）
         (Stage::NeedDownload, "download") => {
             let a = super::Args::new(json!({ "id": state.recipe }));
             match super::recipe::step1_download(&a) {
@@ -182,7 +260,7 @@ pub fn advance(state: &FlowState, action: &str) -> FlowState {
                             recipe: state.recipe.clone(),
                             stage: Stage::NeedConsent,
                             say: format!(
-                                "下好了，校验通过。\n现在运行安装程序吗？\n\n{}",
+                                "下好了，体积与数字签名校验通过。\n现在运行安装程序吗？\n\n{}",
                                 r.note
                             ),
                             actions: vec![
@@ -199,13 +277,30 @@ pub fn advance(state: &FlowState, action: &str) -> FlowState {
                         FlowState {
                             recipe: state.recipe.clone(),
                             stage: Stage::Failed,
-                            say: format!("安装包下坏了：{detail}\n要不要重新下一遍？"),
-                            actions: vec![act("download", "重新下载")],
+                            say: format!("直链安装包未通过校验：{detail}\n已为你准备第 3 层兜底：可直接打开已核验的 {} 官网下载最新版。", r.name),
+                            actions: vec![
+                                Action {
+                                    id: format!("open_url:{}", r.official_url),
+                                    label: "打开核验官网（推荐）".to_string(),
+                                },
+                                act("download", "重新下载"),
+                            ],
                             facts: v,
                         }
                     }
                 }
-                Err(e) => fail(&state.recipe, &e),
+                Err(e) => FlowState {
+                    recipe: state.recipe.clone(),
+                    stage: Stage::Failed,
+                    say: format!("直链下载未成功（{e}）。别担心，已为你切换到第 3 层兜底：直接点下方打开已核验的 {} 官网下载。", r.name),
+                    actions: vec![
+                        Action {
+                            id: format!("open_url:{}", r.official_url),
+                            label: "打开核验官网".to_string(),
+                        },
+                    ],
+                    facts: json!({ "error": e, "officialUrl": r.official_url, "fallbackTier": "official_portal" }),
+                },
             }
         }
 
@@ -436,5 +531,33 @@ mod tests {
         for a in &s.actions {
             assert!(!a.label.is_empty(), "动作按钮文字为空");
         }
+    }
+
+    #[test]
+    fn 未安装状态附带核验官网兜底入口() {
+        let r = super::super::recipe::find("huorong").unwrap();
+        let wg_on = super::super::recipe::WingetStatus {
+            available: true,
+            version: Some("v1.8.0".into()),
+            ustc_mirror_url: super::super::recipe::USTC_WINGET_MIRROR.into(),
+            ustc_mirror_tip: "tip".into(),
+        };
+        let s1 = build_need_download_state(r, &wg_on);
+        assert_eq!(s1.stage, Stage::NeedDownload);
+        assert!(s1.actions.iter().any(|a| a.id == "winget"));
+        assert!(s1.actions.iter().any(|a| a.id == "download"));
+        assert!(s1.actions.iter().any(|a| a.id.starts_with("open_url:https://")));
+        assert_eq!(s1.facts["officialUrl"], "https://www.huorong.cn/");
+
+        let wg_off = super::super::recipe::WingetStatus {
+            available: false,
+            version: None,
+            ustc_mirror_url: super::super::recipe::USTC_WINGET_MIRROR.into(),
+            ustc_mirror_tip: "tip".into(),
+        };
+        let s2 = build_need_download_state(r, &wg_off);
+        assert!(!s2.actions.iter().any(|a| a.id == "winget"));
+        assert!(s2.actions.iter().any(|a| a.id == "download"));
+        assert!(s2.actions.iter().any(|a| a.id.starts_with("open_url:https://")));
     }
 }

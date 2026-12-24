@@ -129,6 +129,10 @@ pub struct SearchOutcome {
     pub engine: String,
     pub items: Vec<SearchItem>,
     pub blocked_count: usize,
+    #[serde(default)]
+    pub blocked_domains: Vec<String>,
+    #[serde(default)]
+    pub cleaned_query: String,
     pub latency_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -378,6 +382,45 @@ pub fn should_search_for_goal(goal: &str) -> bool {
         return false;
     }
     true
+}
+
+const ORAL_FILLER_PHRASES: &[&str] = &[
+    "请问一下", "麻烦问一下", "麻烦问下", "帮我查一下", "帮我搜一下", "帮我看看", "帮我查查",
+    "我想问一下", "我想知道", "能不能告诉我", "可以告诉我", "请问", "麻烦", "你好", "您好",
+    "救命啊", "救命", "急急急", "在线等", "怎么办啊", "怎么办呢", "怎么回事啊", "到底是怎么回事",
+    "为什么会这样", "为什么啊", "啥情况啊", "谢谢了", "非常感谢", "谢谢", "拜托了", "求求了",
+];
+
+/// 联网检索 v2：搜索前自动过滤口语废词与多余标点，提炼核心关键词。
+/// 若全句均为废词导致提炼为空，安全回退原句，绝不返回空串。
+pub fn clean_search_query(raw: &str) -> String {
+    let orig = raw.trim();
+    if orig.is_empty() {
+        return String::new();
+    }
+    let mut s = orig.to_string();
+    for phrase in ORAL_FILLER_PHRASES {
+        s = s.replace(phrase, " ");
+    }
+    // 清理首尾与多余的中文/英文标点，但保留小数点、下划线、连字符、反斜杠（用于 DLL / 错误码 / 型号）
+    let cleaned: String = s
+        .chars()
+        .map(|ch| match ch {
+            '，' | '。' | '！' | '？' | '、' | '；' | '：' | '（' | '）' | '【' | '】'
+            | '“' | '”' | '‘' | '’' | ',' | '!' | '?' | ';' | '"' | '\'' | '(' | ')' => ' ',
+            _ => ch,
+        })
+        .collect();
+    let collapsed = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let final_q = if collapsed.chars().count() < 2 {
+        orig.to_string()
+    } else {
+        collapsed
+    };
+    truncate_chars(&final_q, 90)
 }
 
 fn is_windows_tech_query(q: &str) -> bool {
@@ -725,9 +768,10 @@ fn filter_raw_results(
     engine: &str,
     max_results: usize,
     seen_urls: &mut HashSet<String>,
-) -> (Vec<SearchItem>, usize) {
+) -> (Vec<SearchItem>, usize, Vec<String>) {
     let mut kept = Vec::new();
     let mut blocked = 0usize;
+    let mut blocked_domains: Vec<String> = Vec::new();
 
     for (title, url, snippet) in raw {
         if kept.len() >= max_results {
@@ -750,27 +794,35 @@ fn filter_raw_results(
             }
             Err(_) => {
                 blocked += 1;
+                let host = extract_host(&url);
+                if !host.is_empty() && !blocked_domains.contains(&host) && blocked_domains.len() < 5 {
+                    blocked_domains.push(host);
+                }
             }
         }
     }
 
-    (kept, blocked)
+    (kept, blocked, blocked_domains)
 }
 
 pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome {
     let t0 = Instant::now();
-    let q = query.trim();
-    if q.is_empty() {
+    let raw_q = query.trim();
+    if raw_q.is_empty() {
         return SearchOutcome {
             ok: false,
             engine: "none".into(),
             items: Vec::new(),
             blocked_count: 0,
+            blocked_domains: Vec::new(),
+            cleaned_query: String::new(),
             latency_ms: 0,
             error: Some("检索词为空".into()),
         };
     }
 
+    let cleaned_q = clean_search_query(raw_q);
+    let q = cleaned_q.as_str();
     let timeout = cfg.timeout_secs.clamp(3, 20);
     let max_n = cfg.max_results.clamp(1, 6);
     let mut seen = HashSet::new();
@@ -781,6 +833,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
             engine: "off".into(),
             items: Vec::new(),
             blocked_count: 0,
+            blocked_domains: Vec::new(),
+            cleaned_query: cleaned_q,
             latency_ms: 0,
             error: Some("联网检索未开启".into()),
         },
@@ -791,6 +845,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                     engine: "bocha".into(),
                     items: Vec::new(),
                     blocked_count: 0,
+                    blocked_domains: Vec::new(),
+                    cleaned_query: cleaned_q,
                     latency_ms: 0,
                     error: Some("未填写博查 API Key".into()),
                 };
@@ -808,13 +864,15 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
             ) {
                 Ok(raw) => {
                     let parsed = parse_bocha_json(&raw);
-                    let (items, blocked_count) =
+                    let (items, blocked_count, blocked_domains) =
                         filter_raw_results(parsed, "博查", max_n, &mut seen);
                     SearchOutcome {
                         ok: !items.is_empty(),
                         engine: "博查".into(),
                         items,
                         blocked_count,
+                        blocked_domains,
+                        cleaned_query: cleaned_q,
                         latency_ms: t0.elapsed().as_millis() as u64,
                         error: None,
                     }
@@ -824,6 +882,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                     engine: "博查".into(),
                     items: Vec::new(),
                     blocked_count: 0,
+                    blocked_domains: Vec::new(),
+                    cleaned_query: cleaned_q,
                     latency_ms: t0.elapsed().as_millis() as u64,
                     error: Some(e),
                 },
@@ -836,6 +896,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                     engine: "tavily".into(),
                     items: Vec::new(),
                     blocked_count: 0,
+                    blocked_domains: Vec::new(),
+                    cleaned_query: cleaned_q,
                     latency_ms: 0,
                     error: Some("未填写 Tavily API Key".into()),
                 };
@@ -849,13 +911,15 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
             match curl_post_json("https://api.tavily.com/search", None, &body, timeout) {
                 Ok(raw) => {
                     let parsed = parse_tavily_json(&raw);
-                    let (items, blocked_count) =
+                    let (items, blocked_count, blocked_domains) =
                         filter_raw_results(parsed, "Tavily", max_n, &mut seen);
                     SearchOutcome {
                         ok: !items.is_empty(),
                         engine: "Tavily".into(),
                         items,
                         blocked_count,
+                        blocked_domains,
+                        cleaned_query: cleaned_q,
                         latency_ms: t0.elapsed().as_millis() as u64,
                         error: None,
                     }
@@ -865,6 +929,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                     engine: "Tavily".into(),
                     items: Vec::new(),
                     blocked_count: 0,
+                    blocked_domains: Vec::new(),
+                    cleaned_query: cleaned_q,
                     latency_ms: t0.elapsed().as_millis() as u64,
                     error: Some(e),
                 },
@@ -873,6 +939,7 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
         SearchMode::Builtin => {
             let mut items = Vec::new();
             let mut blocked_total = 0usize;
+            let mut blocked_domains: Vec<String> = Vec::new();
             let mut engines_used = Vec::new();
             let mut last_err = None;
 
@@ -886,9 +953,14 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                 match curl_get(&url, timeout) {
                     Ok(raw) => {
                         let parsed = parse_ms_learn_json(&raw);
-                        let (ms_items, blk) =
+                        let (ms_items, blk, blkd) =
                             filter_raw_results(parsed, "微软官方库", max_n, &mut seen);
                         blocked_total += blk;
+                        for d in blkd {
+                            if !blocked_domains.contains(&d) && blocked_domains.len() < 5 {
+                                blocked_domains.push(d);
+                            }
+                        }
                         if !ms_items.is_empty() {
                             engines_used.push("微软官方库");
                             items.extend(ms_items);
@@ -905,9 +977,14 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                 match curl_get(&url, timeout) {
                     Ok(html) => {
                         let parsed = parse_bing_html(&html);
-                        let (bing_items, blk) =
+                        let (bing_items, blk, blkd) =
                             filter_raw_results(parsed, "必应国内", remain, &mut seen);
                         blocked_total += blk;
+                        for d in blkd {
+                            if !blocked_domains.contains(&d) && blocked_domains.len() < 5 {
+                                blocked_domains.push(d);
+                            }
+                        }
                         if !bing_items.is_empty() {
                             engines_used.push("必应国内");
                             items.extend(bing_items);
@@ -928,6 +1005,8 @@ pub fn execute_search_blocking(query: &str, cfg: &SearchConfig) -> SearchOutcome
                 engine: engine_label,
                 items,
                 blocked_count: blocked_total,
+                blocked_domains,
+                cleaned_query: cleaned_q,
                 latency_ms: t0.elapsed().as_millis() as u64,
                 error: if ok { None } else { last_err },
             }
@@ -967,6 +1046,8 @@ pub async fn test_search(input: Option<SearchConfigInput>) -> SearchOutcome {
         engine: "error".into(),
         items: Vec::new(),
         blocked_count: 0,
+        blocked_domains: Vec::new(),
+        cleaned_query: String::new(),
         latency_ms: 0,
         error: Some(format!("检索线程异常：{e}")),
     })
@@ -1050,10 +1131,31 @@ mod tests {
         assert!(parsed[0].2.contains("GTX 1060"));
 
         let mut seen = HashSet::new();
-        let (kept, blocked) = filter_raw_results(parsed, "必应国内", 4, &mut seen);
+        let (kept, blocked, blocked_domains) = filter_raw_results(parsed, "必应国内", 4, &mut seen);
         assert_eq!(kept.len(), 1);
         assert_eq!(blocked, 1);
         assert_eq!(kept[0].domain, "www.gamersky.com");
+        assert_eq!(blocked_domains, vec!["www.onlinedown.net".to_string()]);
+    }
+
+    #[test]
+    fn 口语检索去噪提炼与空降级及脏符号边界() {
+        // 1. 典型命中：过滤口语寒暄废词，保留核心报错与软件词
+        let c1 = clean_search_query("你好，请问一下，帮我查一下 Windows 报错 0x800f0922 怎么办啊？！谢谢");
+        assert!(c1.contains("Windows"));
+        assert!(c1.contains("0x800f0922"));
+        assert!(!c1.contains("请问一下"));
+        assert!(!c1.contains("帮我查一下"));
+
+        // 2. 空数据/纯废词降级：不能变空串，安全回退原句
+        assert_eq!(clean_search_query("   "), "");
+        let c2 = clean_search_query("你好请问谢谢");
+        assert_eq!(c2, "你好请问谢谢");
+
+        // 3. 脏符号与超长边界：保留 .dll / 连字符且长度受控
+        let c3 = clean_search_query("救命啊！！！（缺少 vcruntime140_1.dll 怎么修？？）");
+        assert!(c3.contains("vcruntime140_1.dll"));
+        assert!(!c3.contains("救命啊"));
     }
 
     #[test]

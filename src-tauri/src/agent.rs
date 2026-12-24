@@ -183,6 +183,12 @@ pub struct AgentTurnResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_engine: Option<String>,
     #[serde(default)]
+    pub search_blocked_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_blocked_domains: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_cleaned_query: Option<String>,
+    #[serde(default)]
     pub cancelled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -587,6 +593,21 @@ fn format_step_outcome(cap_id: &str, data: &Value) -> String {
             .and_then(|v| v.as_str())
             .unwrap_or("BitLocker 加密状态检查完成")
             .to_string(),
+        "sys.crash_log" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("系统蓝屏与程序闪退日志排查完成")
+            .to_string(),
+        "sys.hygiene_check" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("账号权限与安全基线体检完成")
+            .to_string(),
+        "hw.peripherals" => data
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("外设与音画异常体检完成")
+            .to_string(),
         "hw.disk_health" => data
             .get("summary")
             .and_then(|v| v.as_str())
@@ -799,6 +820,15 @@ pub async fn run_turn(
     };
     let search_sources = search_outcome.as_ref().map(|o| o.items.clone());
     let search_engine = search_outcome.as_ref().map(|o| o.engine.clone());
+    let search_blocked_count = search_outcome.as_ref().map(|o| o.blocked_count).unwrap_or(0);
+    let search_blocked_domains = search_outcome
+        .as_ref()
+        .filter(|o| !o.blocked_domains.is_empty())
+        .map(|o| o.blocked_domains.clone());
+    let search_cleaned_query = search_outcome
+        .as_ref()
+        .filter(|o| !o.cleaned_query.is_empty())
+        .map(|o| o.cleaned_query.clone());
 
     let mut sys_prompt = agent_system_prompt(hardware_summary.as_deref());
     if let Some(ref outcome) = search_outcome {
@@ -855,6 +885,9 @@ pub async fn run_turn(
                 session: None,
                 sources: None,
                 search_engine: None,
+                search_blocked_count: 0,
+                search_blocked_domains: None,
+                search_cleaned_query: None,
                 cancelled: false,
                 error: Some(error),
             };
@@ -882,6 +915,9 @@ pub async fn run_turn(
             session: None,
             sources: search_sources,
             search_engine,
+            search_blocked_count,
+            search_blocked_domains,
+            search_cleaned_query,
             cancelled: true,
             error: None,
         };
@@ -915,6 +951,9 @@ pub async fn run_turn(
                     session: Some(session),
                     sources: None,
                     search_engine: None,
+                    search_blocked_count: 0,
+                    search_blocked_domains: None,
+                    search_cleaned_query: None,
                     cancelled: false,
                     error: None,
                 };
@@ -930,6 +969,9 @@ pub async fn run_turn(
                     session: None,
                     sources: None,
                     search_engine: None,
+                    search_blocked_count: 0,
+                    search_blocked_domains: None,
+                    search_cleaned_query: None,
                     cancelled: false,
                     error: None,
                 };
@@ -951,6 +993,9 @@ pub async fn run_turn(
         session: None,
         sources: search_sources,
         search_engine,
+        search_blocked_count,
+        search_blocked_domains,
+        search_cleaned_query,
         cancelled: false,
         error: None,
     }

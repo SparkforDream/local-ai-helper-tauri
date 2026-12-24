@@ -33,6 +33,9 @@
       </a>
     </nav>
 
+    <!-- 发现新版本时的低调不打扰徽章（点击直达设置页更新卡片，绝不弹窗） -->
+    <button class="nav-update-pill" id="btn-nav-update-pill" type="button" hidden>新版本</button>
+
     <!-- 设置固定在左下角：图标 + 文字清晰可读 -->
     <button class="nav-gear" id="btn-gear" title="设置" aria-label="设置">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
@@ -188,7 +191,7 @@
         <div class="chat-log-wrap">
           <div class="chat-log" id="chat-log">
             <div class="msg bot">
-              <div class="bubble">有什么想问的直接说。C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网和报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。</div>
+              <div class="bubble">有什么想问的直接说。蓝屏/闪退日志翻译、外设音画与打印机体检、安全防坑基线、C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网与 62 类常见报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。</div>
             </div>
             <div class="quick-grid" id="chat-quick-grid" aria-label="常用快捷问题">
               <button class="quick-card" type="button" data-quick="帮我算算 C 盘能安全清理多少空间">
@@ -502,6 +505,24 @@
         </div>
       </div>
 
+      <!-- 本地外部规则补丁热加载（v1.0.0 长寿抗腐烂架构） -->
+      <div class="setting-block" id="setting-patches">
+        <div class="setting-head">
+          <div class="setting-info">
+            <div class="t">本地规则补丁（免重装热更新）</div>
+            <div class="d">把 JSON 补丁放进本机补丁目录，无需重新编译安装包即可补充或覆写官网白名单与离线排查剧本（自动拦截高危域名与破坏性命令）。</div>
+          </div>
+          <div class="chat-bar-actions">
+            <button class="btn ghost sm" id="btn-patch-reload" type="button">重新加载</button>
+            <button class="btn ghost sm" id="btn-patch-open" type="button">打开补丁目录</button>
+          </div>
+        </div>
+        <div class="llm-panel">
+          <p class="llm-note" id="patch-summary">正在检测本机外部补丁…</p>
+          <div class="status-line" id="patch-status" hidden></div>
+        </div>
+      </div>
+
       <!-- 最近操作审计记录 -->
       <div class="setting-block">
         <div class="setting-head">
@@ -523,14 +544,29 @@
       </details>
 
       <!-- 软件信息与手动检查更新 -->
-      <div class="setting-block">
+      <div class="setting-block" id="setting-update-card">
         <div class="setting-head">
           <div class="setting-info">
-            <div class="t">版本与更新</div>
+            <div class="t">版本与更新 <span class="mode-pill" id="info-install-mode">安装版</span></div>
             <div class="d" id="info-version">—</div>
           </div>
           <button class="btn ghost sm" id="btn-check-update" type="button">检查更新</button>
         </div>
+        <div class="update-switches">
+          <label class="field-check">
+            <input id="chk-update-startup" type="checkbox" checked>
+            <span>启动 3 秒后后台静默检查更新（发现新版仅左下角轻提示，绝不弹窗或自动下载）</span>
+          </label>
+          <label class="field-check">
+            <input id="chk-update-mirror" type="checkbox" checked>
+            <span>优先使用国内加速镜像（失败自动回退 GitHub 原链，强制 SHA-256 校验）</span>
+          </label>
+        </div>
+        <div class="update-src-row">
+          <input id="update-base-url" type="text" placeholder="可选：自定义更新源根地址（留空默认 GitHub Releases + 国内加速镜像）" autocomplete="off">
+          <button class="btn ghost sm" id="btn-update-src-save" type="button">保存更新源</button>
+        </div>
+        <div class="status-line" id="update-src-status" hidden></div>
         <div class="update-box" id="update-result" hidden></div>
       </div>
 

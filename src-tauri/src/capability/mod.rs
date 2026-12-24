@@ -234,6 +234,7 @@ pub fn execute(id: &str, raw: serde_json::Value) -> Outcome {
         "hw.disk" => hw::disk(&args),
         "hw.disk_health" => hw::disk_health(&args),
         "hw.battery" => hw::battery(&args),
+        "hw.peripherals" => hw::peripherals(&args),
         // 进程
         "proc.top" => proc::top(&args),
         "proc.list" => proc::list(&args),
@@ -250,6 +251,8 @@ pub fn execute(id: &str, raw: serde_json::Value) -> Outcome {
         "sys.startup_list" => sys::startup_list(&args),
         "sys.bloat_audit" => sys::bloat_audit(&args),
         "sys.bitlocker_check" => sys::bitlocker_check(&args),
+        "sys.crash_log" => sys::crash_log(&args),
+        "sys.hygiene_check" => sys::hygiene_check(&args),
         // 四步配方
         "recipe.list" => recipe::list(&args),
         "recipe.step1_download" => recipe::step1_download(&args),
@@ -431,6 +434,28 @@ mod tests {
     fn live_v03_readonly_smoke() {
         use serde_json::json;
         for id in ["fs.c_drive_audit", "sys.bloat_audit", "sys.bitlocker_check"] {
+            let t0 = std::time::Instant::now();
+            let r = execute(id, json!({}));
+            let elapsed_ms = t0.elapsed().as_millis();
+            assert!(
+                r.ok && r.data.is_some(),
+                "live readonly probe {id} failed: {:?}",
+                r.error
+            );
+            let payload = json!({
+                "id": id,
+                "elapsedMs": elapsed_ms,
+                "data": r.data.unwrap(),
+            });
+            println!("LIVE_PROBE_JSON={}", serde_json::to_string(&payload).unwrap());
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn live_v04_readonly_smoke() {
+        use serde_json::json;
+        for id in ["sys.crash_log", "hw.peripherals", "sys.hygiene_check"] {
             let t0 = std::time::Instant::now();
             let r = execute(id, json!({}));
             let elapsed_ms = t0.elapsed().as_millis();

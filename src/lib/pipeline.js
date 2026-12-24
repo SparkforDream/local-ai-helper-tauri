@@ -13,6 +13,28 @@
 import { OFFICIAL } from './official.data.js';
 import { resolveSoftware, composeAnswer as composeTypoAnswer, lintTone } from './typo.js';
 import { judgeDomain, analyzeDomain, TRUST, FALLBACK } from './trust.js';
+import { mergeOfficialEntries } from './patch.js';
+
+let ACTIVE_OFFICIAL_ENTRIES = OFFICIAL.entries;
+
+export function applyOfficialPatches(patchEntries = []) {
+  const res = mergeOfficialEntries(OFFICIAL.entries, patchEntries);
+  ACTIVE_OFFICIAL_ENTRIES = res.entries;
+  return {
+    total: res.entries.length,
+    added: res.added,
+    overridden: res.overridden,
+    rejected: res.rejected,
+  };
+}
+
+export function resetOfficialPatches() {
+  ACTIVE_OFFICIAL_ENTRIES = OFFICIAL.entries;
+}
+
+export function getOfficialEntries() {
+  return ACTIVE_OFFICIAL_ENTRIES;
+}
 
 // ─────────────────────────────────────────── 意图
 export const INTENT = {
@@ -308,7 +330,7 @@ export function findSoftware(text) {
   let bestHit = null;
   let bestLen = 0;
 
-  for (const entry of OFFICIAL.entries) {
+  for (const entry of ACTIVE_OFFICIAL_ENTRIES) {
     const keys = [entry.name, ...entry.aliases]
       .map((k) => String(k).toLowerCase())
       .filter((k) => k.length >= 2);
@@ -331,14 +353,14 @@ export function findSoftware(text) {
     .filter((w) => w.length >= 3 && /^[a-z0-9\-]+$/.test(w));
 
   for (const w of words) {
-    const hit = resolveSoftware(w, OFFICIAL.entries);
+    const hit = resolveSoftware(w, ACTIVE_OFFICIAL_ENTRIES);
     if (hit) return hit;
   }
 
   // ── 第三步：中文错字 ──────────────────────
   // 中文的形近/音近错写靠变体表，不走编辑距离。
   // 表里的变体可能出现在任何位置，所以用 includes 扫整句。
-  const hitCN = resolveSoftware(t, OFFICIAL.entries);
+  const hitCN = resolveSoftware(t, ACTIVE_OFFICIAL_ENTRIES);
   if (hitCN) return hitCN;
 
   return null;
@@ -412,7 +434,7 @@ export function handle(text) {
 
   if (detected.category && detected.category.picks.length) {
     const picks = detected.category.picks
-      .map((id) => OFFICIAL.entries.find((e) => e.id === id))
+      .map((id) => ACTIVE_OFFICIAL_ENTRIES.find((e) => e.id === id))
       .filter(Boolean);
 
     const lines = [];
@@ -486,7 +508,7 @@ export function handle(text) {
  */
 export function checkDomain(domain, softwareId = null) {
   const entry = softwareId
-    ? OFFICIAL.entries.find((e) => e.id === softwareId) || null
+    ? ACTIVE_OFFICIAL_ENTRIES.find((e) => e.id === softwareId) || null
     : null;
 
   const brandTokens = entry

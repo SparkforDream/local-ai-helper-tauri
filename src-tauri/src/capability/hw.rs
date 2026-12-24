@@ -82,6 +82,14 @@ pub fn capabilities() -> Vec<Capability> {
             risk: Risk::ReadOnly,
             returns: "对象：present / isDesktop / chargePct / healthPct / wearPct / summary",
         },
+        Capability {
+            id: "hw.peripherals",
+            desc: "免管理员只读体检设备管理器黄叹号设备、音频输出通道（识别外接显示器 HDMI 抢声音）与打印机状态/卡死队列",
+            when: "用户问「电脑没声音怎么回事」「打印机脱机或卡任务」「设备管理器有黄叹号」「外设连不上」",
+            params: vec![],
+            risk: Risk::ReadOnly,
+            returns: "对象：problemDevices / problemCount / audioDevices / hdmiAudioWarning / printers / offlinePrinters / stuckPrintJobs / issueCount / clean / summary / guidance",
+        },
     ]
 }
 
@@ -573,6 +581,200 @@ pub fn battery(_: &Args) -> Result<Value, String> {
     Ok(evaluate_battery(&raw))
 }
 
+// ─────────────────────────────────────────── 外设与音画异常体检（hw.peripherals）
+
+pub fn evaluate_peripherals(
+    raw_devices: &[Value],
+    raw_audio: &[Value],
+    raw_printers: &[Value],
+    raw_jobs: &[Value],
+) -> Value {
+    let mut problem_devices: Vec<Value> = Vec::new();
+    for d in raw_devices {
+        let name = d.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let class = d.get("class").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let status = d.get("status").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let err_code = d.get("errorCode").and_then(|v| v.as_i64()).unwrap_or(0);
+        if name.is_empty() || err_code <= 0 {
+            continue;
+        }
+        problem_devices.push(json!({
+            "name": name,
+            "class": if class.is_empty() { "未分类设备" } else { class },
+            "status": if status.is_empty() { "Error" } else { status },
+            "errorCode": err_code,
+        }));
+    }
+
+    let mut audio_devices: Vec<Value> = Vec::new();
+    let mut has_hdmi_audio = false;
+    let mut has_regular_audio = false;
+    for a in raw_audio {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let status = a.get("status").and_then(|v| v.as_str()).unwrap_or("OK").trim();
+        let low = name.to_ascii_lowercase();
+        let is_hdmi = low.contains("nvidia high definition")
+            || low.contains("amd high definition")
+            || low.contains("intel(r) display audio")
+            || low.contains("hdmi")
+            || low.contains("display audio");
+        if is_hdmi {
+            has_hdmi_audio = true;
+        } else {
+            has_regular_audio = true;
+        }
+        audio_devices.push(json!({
+            "name": name,
+            "status": if status.is_empty() { "OK" } else { status },
+            "isDisplayAudio": is_hdmi,
+        }));
+    }
+    let hdmi_audio_warning = has_hdmi_audio && has_regular_audio;
+
+    let mut printers: Vec<Value> = Vec::new();
+    let mut offline_printers: Vec<Value> = Vec::new();
+    for p in raw_printers {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let status = p.get("status").and_then(|v| v.as_str()).unwrap_or("Normal").trim();
+        let port = p.get("port").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let low_status = status.to_ascii_lowercase();
+        let is_virtual = name.to_ascii_lowercase().contains("microsoft print to pdf")
+            || name.to_ascii_lowercase().contains("onenote")
+            || name.to_ascii_lowercase().contains("xps")
+            || name.to_ascii_lowercase().contains("fax");
+        let is_offline = !is_virtual
+            && (low_status.contains("offline")
+                || low_status.contains("error")
+                || low_status.contains("paused")
+                || low_status.contains("paper"));
+        let entry = json!({
+            "name": name,
+            "status": status,
+            "port": port,
+            "isVirtual": is_virtual,
+            "abnormal": is_offline,
+        });
+        if is_offline {
+            offline_printers.push(entry.clone());
+        }
+        printers.push(entry);
+    }
+
+    let mut stuck_jobs: Vec<Value> = Vec::new();
+    for j in raw_jobs {
+        let printer = j.get("printer").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if printer.is_empty() {
+            continue;
+        }
+        let job_status = j.get("jobStatus").and_then(|v| v.as_str()).unwrap_or("Queued").trim();
+        stuck_jobs.push(json!({
+            "printer": printer,
+            "jobStatus": job_status,
+        }));
+    }
+
+    let problem_count = problem_devices.len();
+    let issue_count = problem_count + offline_printers.len() + stuck_jobs.len();
+    let clean = issue_count == 0;
+
+    let summary = if clean && !hdmi_audio_warning {
+        format!(
+            "外设体检通过：未检出设备管理器黄叹号异常，识别到 {} 个音频设备、{} 台打印机且无卡死打印队列。",
+            audio_devices.len(),
+            printers.len()
+        )
+    } else if clean && hdmi_audio_warning {
+        format!(
+            "未检出黄叹号设备与卡死打印队列，但同时存在显示器 HDMI 音频与本机声卡（共 {} 个音频通道），若没声音优先点右下角小喇叭切回扬声器/耳机。",
+            audio_devices.len()
+        )
+    } else {
+        format!(
+            "外设体检发现 {} 处异常：黄叹号设备 {} 个、异常/脱机打印机 {} 台、滞留打印任务 {} 条。",
+            issue_count,
+            problem_count,
+            offline_printers.len(),
+            stuck_jobs.len()
+        )
+    };
+
+    let mut guidance: Vec<&'static str> = Vec::new();
+    if problem_count > 0 {
+        guidance.push("设备管理器有黄叹号（错误码非 0）的设备，优先去电脑或主板品牌官网重装对应驱动，切勿用第三方驱动精灵全家桶。");
+    }
+    if hdmi_audio_warning {
+        guidance.push("外接显示器时常出现系统自动把声音切去无喇叭显示器（HDMI Audio）：点右下角音量图标右侧「>」，把输出设备切回「扬声器 (Realtek)」或耳机。");
+    }
+    if !offline_printers.is_empty() || !stuck_jobs.is_empty() {
+        guidance.push("打印机脱机或卡任务时，先检查电源与 USB/Wi-Fi 连接，在「设置 → 蓝牙和其他设备 → 打印机和扫描仪」打开打印队列清空积压任务，再重启打印机。");
+    }
+    if guidance.is_empty() {
+        guidance.push("当前未见驱动报错或卡单；若蓝牙开关消失或外接屏无画面，可直接问我「蓝牙消失」或「外接显示器没画面」看分步急救。");
+    }
+
+    json!({
+        "problemDevices": problem_devices,
+        "problemCount": problem_count,
+        "audioDevices": audio_devices,
+        "hdmiAudioWarning": hdmi_audio_warning,
+        "printers": printers,
+        "offlinePrinters": offline_printers,
+        "stuckPrintJobs": stuck_jobs,
+        "issueCount": issue_count,
+        "clean": clean,
+        "summary": summary,
+        "guidance": guidance,
+    })
+}
+
+pub fn peripherals(_: &Args) -> Result<Value, String> {
+    let ps = "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); \
+        $prob=@(); \
+        try { \
+            $devs=Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'OK' -and $_.ConfigManagerErrorCode -ne 0 } | Select-Object -First 20; \
+            foreach($d in @($devs)){ if($null -eq $d){continue}; $prob += @{name=[string]$d.FriendlyName;class=[string]$d.Class;status=[string]$d.Status;errorCode=[int]$d.ConfigManagerErrorCode} } \
+        } catch {}; \
+        $aud=@(); \
+        try { \
+            $sd=Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue; \
+            foreach($s in @($sd)){ if($null -eq $s){continue}; $aud += @{name=[string]$s.Name;manufacturer=[string]$s.Manufacturer;status=[string]$s.Status} } \
+        } catch {}; \
+        $prt=@(); $jobs=@(); \
+        try { \
+            $psList=Get-Printer -ErrorAction SilentlyContinue; \
+            foreach($p in @($psList)){ \
+                if($null -eq $p){continue}; \
+                $prt += @{name=[string]$p.Name;status=[string]$p.PrinterStatus;port=[string]$p.PortName}; \
+                try { \
+                    $pj=Get-PrintJob -PrinterName $p.Name -ErrorAction SilentlyContinue; \
+                    foreach($j in @($pj)){ if($null -eq $j){continue}; $jobs += @{printer=[string]$p.Name;jobStatus=[string]$j.JobStatus} } \
+                } catch {} \
+            } \
+        } catch {}; \
+        @{problemDevices=$prob;audioDevices=$aud;printers=$prt;printJobs=$jobs} | ConvertTo-Json -Compress -Depth 4";
+
+    let raw = run_ps_inline(ps)?;
+    let arr = |key: &str| -> Vec<Value> {
+        match raw.get(key) {
+            Some(Value::Array(v)) => v.clone(),
+            Some(v) if v.is_object() => vec![v.clone()],
+            _ => vec![],
+        }
+    };
+    Ok(evaluate_peripherals(
+        &arr("problemDevices"),
+        &arr("audioDevices"),
+        &arr("printers"),
+        &arr("printJobs"),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,5 +859,46 @@ mod tests {
         }));
         assert_eq!(partial["grade"], "partial");
         assert_eq!(partial["isDesktop"], false);
+    }
+
+    #[test]
+    fn 外设体检典型命中黄叹号与hdmi抢声音与打印机脱机() {
+        let out = evaluate_peripherals(
+            &[json!({"name": "Unknown USB Device", "class": "USB", "status": "Error", "errorCode": 43})],
+            &[
+                json!({"name": "NVIDIA High Definition Audio", "status": "OK"}),
+                json!({"name": "Realtek(R) Audio", "status": "OK"}),
+            ],
+            &[
+                json!({"name": "Microsoft Print to PDF", "status": "Normal", "port": "PORTPROMPT:"}),
+                json!({"name": "HP LaserJet Pro", "status": "Offline", "port": "USB001"}),
+            ],
+            &[json!({"printer": "HP LaserJet Pro", "jobStatus": "Error, Printing"})],
+        );
+        assert_eq!(out["problemCount"], 1);
+        assert_eq!(out["hdmiAudioWarning"], true);
+        assert_eq!(out["offlinePrinters"].as_array().unwrap().len(), 1);
+        assert_eq!(out["stuckPrintJobs"].as_array().unwrap().len(), 1);
+        assert_eq!(out["issueCount"], 3);
+        assert_eq!(out["clean"], false);
+    }
+
+    #[test]
+    fn 外设体检空数据降级与脏字段边界() {
+        let empty = evaluate_peripherals(&[], &[], &[], &[]);
+        assert_eq!(empty["clean"], true);
+        assert_eq!(empty["issueCount"], 0);
+        assert_eq!(empty["hdmiAudioWarning"], false);
+
+        let dirty = evaluate_peripherals(
+            &[json!({}), json!({"name": "OKDev", "errorCode": 0}), json!({"name": "", "errorCode": 28})],
+            &[json!({}), json!({"name": 123, "status": null})],
+            &[json!({}), json!({"name": "   ", "status": "Offline"})],
+            &[json!({}), json!({"printer": "", "jobStatus": "Error"})],
+        );
+        assert_eq!(dirty["clean"], true);
+        assert_eq!(dirty["problemCount"], 0);
+        assert_eq!(dirty["audioDevices"].as_array().unwrap().len(), 0);
+        assert_eq!(dirty["printers"].as_array().unwrap().len(), 0);
     }
 }

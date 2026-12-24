@@ -1,11 +1,12 @@
 import { api } from './lib/api.js';
 import { TIERS, TIER_ORDER, GB, effectiveVram, judge } from './lib/tiers.js';
-import { handle } from './lib/pipeline.js';
-import { scamGuard, guideAnswer, C_DRIVE_TIPS, NET_OFFLINE_TIPS } from './lib/guide.js';
+import { handle, applyOfficialPatches } from './lib/pipeline.js';
+import { scamGuard, guideAnswer, applyGuidePatches, C_DRIVE_TIPS, NET_OFFLINE_TIPS } from './lib/guide.js';
 import { socialAnswer } from './lib/social.js';
 import { delayFor, sleep } from './lib/delay.js';
 import { escapeHtml, renderRichText } from './lib/format.js';
-import { explainApiError, sanitizeUserPaths, formatHelpCardText, matchV03Intent } from './lib/care.js';
+import { explainApiError, sanitizeUserPaths, formatHelpCardText, matchV03Intent, matchV04Intent } from './lib/care.js';
+import { formatSearchShieldLabel } from './lib/patch.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -73,7 +74,7 @@ const API_PRESETS = {
   openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
 };
 
-const INITIAL_GREETING = '有什么想问的直接说。C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网和报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。';
+const INITIAL_GREETING = '有什么想问的直接说。蓝屏/闪退日志翻译、外设音画与打印机体检、安全防坑基线、C 盘安全瘦身算账、查流氓弹窗、BitLocker 防锁盘预警、卡顿与硬盘电池体检、找正版官网与 62 类常见报错急救都能离线秒查；涉及新建或删空目录前，默认都会先弹窗问你确认。';
 
 // ══════════════════════════════════════════════
 // 导航
@@ -1621,13 +1622,13 @@ async function send() {
   if (streamState.div) {
     const wasOpen = !!streamState.div.querySelector('.think-box')?.open;
     const thinkHtml = buildThinkBoxHtml(finalThinking, false, wasOpen);
-    const srcHtml = buildSourcesHtml(answer.sources);
+    const srcHtml = buildSourcesHtml(answer.sources, answer.searchMeta);
     const footHtml = buildMsgFootHtml(answer.meta);
     streamState.div.innerHTML = `<div class="bubble">${thinkHtml}${renderRichText(answer.text)}${srcHtml}</div>${footHtml}`;
     bindRichActions(streamState.div, answer.text);
     scrollChatToBottom(false);
   } else {
-    addMsg('bot', answer.text, answer.meta, performance.now() - t0, answer.actions, finalThinking, answer.sources);
+    addMsg('bot', answer.text, answer.meta, performance.now() - t0, answer.actions, finalThinking, answer.sources, answer.searchMeta);
   }
 
   recordThreadMsg({
@@ -1688,16 +1689,27 @@ function msgToneFromMeta(meta) {
   return { cls: '', badge: '' };
 }
 
-function buildSourcesHtml(sources) {
-  if (!Array.isArray(sources) || !sources.length) return '';
-  const chips = sources.map((s) => {
-    const auth = s.trust === '官方/权威';
-    const badge = auth ? ' · 官方' : '';
-    const title = s.title || s.domain || '';
-    const url = s.url && /^https:\/\//.test(s.url) ? s.url : '';
-    return `<button class="source-chip${auth ? ' auth' : ''}" type="button" data-open-url="${escapeHtml(url)}" title="${escapeHtml(title)}">${escapeHtml(s.domain || title)}${badge}</button>`;
-  }).join('');
-  return `<div class="sources-bar"><span>参考来源：</span>${chips}</div>`;
+function buildSourcesHtml(sources, searchMeta = null) {
+  const hasSources = Array.isArray(sources) && sources.length > 0;
+  const shield = formatSearchShieldLabel(
+    searchMeta?.blockedCount || 0,
+    searchMeta?.blockedDomains || []
+  );
+  if (!hasSources && !shield) return '';
+  const chips = hasSources
+    ? sources.map((s) => {
+        const auth = s.trust === '官方/权威';
+        const badge = auth ? ' · 官方' : '';
+        const title = s.title || s.domain || '';
+        const url = s.url && /^https:\/\//.test(s.url) ? s.url : '';
+        return `<button class="source-chip${auth ? ' auth' : ''}" type="button" data-open-url="${escapeHtml(url)}" title="${escapeHtml(title)}">${escapeHtml(s.domain || title)}${badge}</button>`;
+      }).join('')
+    : '';
+  const shieldHtml = shield
+    ? `<span class="source-shield" title="${escapeHtml(shield.title)}">🛡 ${escapeHtml(shield.text)}</span>`
+    : '';
+  const prefix = hasSources ? '<span>参考来源：</span>' : '';
+  return `<div class="sources-bar">${prefix}${chips}${shieldHtml}</div>`;
 }
 
 function bindRichActions(container, rawMsgText = '') {
@@ -1728,7 +1740,7 @@ function bindRichActions(container, rawMsgText = '') {
   }
 }
 
-function addMsg(who, text, meta, ms, actions, thinking = '', sources = null) {
+function addMsg(who, text, meta, ms, actions, thinking = '', sources = null, searchMeta = null) {
   const log = $('chat-log');
   const div = document.createElement('div');
   const tone = who === 'bot' ? msgToneFromMeta(meta) : { cls: '', badge: '' };
@@ -1736,7 +1748,7 @@ function addMsg(who, text, meta, ms, actions, thinking = '', sources = null) {
 
   const thinkHtml = who === 'bot' ? buildThinkBoxHtml(thinking, false, false) : '';
   const bodyHtml = who === 'bot' ? renderRichText(text) : escapeHtml(text);
-  const srcHtml = who === 'bot' ? buildSourcesHtml(sources) : '';
+  const srcHtml = who === 'bot' ? buildSourcesHtml(sources, searchMeta) : '';
   const footHtml = who === 'bot' ? buildMsgFootHtml(meta) : '';
 
   // 动作按钮：这是 agent 和聊天机器人的分界。
@@ -1887,6 +1899,16 @@ async function answerQuestion(q, streamId) {
   const bitlockerRes = await answerBitlockerCheck(q);
   if (bitlockerRes) return bitlockerRes;
 
+  // ── 2.045 v0.4.0 深度取证：蓝屏闪退日志 / 外设音画异常 / 安全防坑基线 ──
+  const crashRes = await answerCrashLog(q);
+  if (crashRes) return crashRes;
+
+  const periphRes = await answerPeripherals(q);
+  if (periphRes) return periphRes;
+
+  const hygieneRes = await answerHygieneCheck(q);
+  if (hygieneRes) return hygieneRes;
+
   // ── 2.05 开机自启 / 硬盘健康 / 电池损耗（只读实测）──
   const startupRes = await answerStartupList(q);
   if (startupRes) return startupRes;
@@ -1948,6 +1970,18 @@ async function answerQuestion(q, streamId) {
           const routed = await answerBitlockerCheck(q, true);
           if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
         }
+        if (tr.intent === 'crash_log') {
+          const routed = await answerCrashLog(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'peripherals') {
+          const routed = await answerPeripherals(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
+        if (tr.intent === 'hygiene_check') {
+          const routed = await answerHygieneCheck(q, true);
+          if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
+        }
         if (tr.intent === 'net_check') {
           const routed = await answerNetCheck(q, true);
           if (routed) return { ...routed, meta: `${routed.meta} · 分诊命中` };
@@ -1993,10 +2027,18 @@ async function answerQuestion(q, streamId) {
       const webTag = res.sources && res.sources.length
         ? ` · 联网(${res.searchEngine || '已过筛'})`
         : '';
+      const searchMeta = (res.searchBlockedCount || res.searchCleanedQuery)
+        ? {
+            blockedCount: res.searchBlockedCount || 0,
+            blockedDomains: res.searchBlockedDomains || [],
+            cleanedQuery: res.searchCleanedQuery || '',
+          }
+        : null;
       return {
         text: res.reply,
         thinking: res.thinking || '',
         sources: res.sources || null,
+        searchMeta,
         meta: `${modeTag}${modelTag}${webTag}`,
         recordHistory: true,
       };
@@ -2165,10 +2207,11 @@ async function answerBattery(q, forced = false) {
 
 // ── 一键生成脱敏远程求助卡 ────────────────────
 async function buildDesensitizedHelpCard() {
-  const [cAudit, bitlocker, bloat] = await Promise.all([
+  const [cAudit, bitlocker, bloat, hygiene] = await Promise.all([
     api.capabilityCall('fs.c_drive_audit', {}).catch(() => null),
     api.capabilityCall('sys.bitlocker_check', {}).catch(() => null),
     api.capabilityCall('sys.bloat_audit', {}).catch(() => null),
+    api.capabilityCall('sys.hygiene_check', {}).catch(() => null),
   ]);
   return formatHelpCardText({
     version: APP_VERSION,
@@ -2176,6 +2219,7 @@ async function buildDesensitizedHelpCard() {
     cAudit,
     bitlocker,
     bloat,
+    hygiene,
   });
 }
 
@@ -2317,6 +2361,115 @@ async function answerBitlockerCheck(q, forced = false) {
     text: lines.join('\n'),
     meta: d.riskWarning ? 'BitLocker 预警 · 建议核对' : 'BitLocker 检查 · 实测',
     actions,
+  };
+}
+
+// ── 蓝屏与程序闪退日志翻译（sys.crash_log）──────
+async function answerCrashLog(q, forced = false) {
+  const asks = forced || matchV04Intent(q) === 'crash_log';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('sys.crash_log', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取 Windows 事件日志与 Minidump 目录，请在桌面应用里直接翻查最近 14 天蓝屏与闪退记录。',
+      meta: '崩溃日志 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成近 14 天系统崩溃与闪退日志排查：', ''];
+  const evs = Array.isArray(d.events) ? d.events : [];
+  if (evs.length) {
+    lines.push('【近期关键崩溃 / 闪退记录】');
+    for (const ev of evs.slice(0, 6)) {
+      lines.push(`· ${ev.time} ｜ ${ev.detail}`);
+    }
+    lines.push('');
+  }
+  const dumps = Array.isArray(d.minidumps) ? d.minidumps : [];
+  if (dumps.length) {
+    lines.push(`【Minidump 蓝屏转储文件（共 ${dumps.length} 个）】`);
+    for (const dp of dumps.slice(0, 4)) {
+      lines.push(`· ${dp.name}（${dp.time}）`);
+    }
+    lines.push('');
+  }
+  for (const g of d.guidance || []) lines.push(`· ${g}`);
+  return {
+    text: lines.join('\n'),
+    meta: '崩溃取证 · 只读实测',
+    actions: [{ id: 'sys_open:update', label: '打开 Windows 更新' }],
+  };
+}
+
+// ── 外设与音画异常体检（hw.peripherals）─────────
+async function answerPeripherals(q, forced = false) {
+  const asks = forced || matchV04Intent(q) === 'peripherals';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('hw.peripherals', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取设备管理器黄叹号、音频通道与打印机队列，请在桌面应用里直接检测。',
+      meta: '外设体检 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成外设与音画异常体检：', ''];
+  if (Array.isArray(d.problemDevices) && d.problemDevices.length) {
+    lines.push('【设备管理器异常（黄叹号）】');
+    for (const dev of d.problemDevices.slice(0, 6)) {
+      lines.push(`· ${dev.name}（${dev.class}，错误码 ${dev.errorCode}）`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(d.audioDevices) && d.audioDevices.length) {
+    lines.push(`【音频输出通道（共 ${d.audioDevices.length} 个）】`);
+    for (const a of d.audioDevices.slice(0, 5)) {
+      lines.push(`· ${a.name}${a.isDisplayAudio ? '（外接屏 HDMI/DP 音频）' : ''}`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(d.offlinePrinters) && d.offlinePrinters.length) {
+    lines.push('【脱机 / 异常打印机】');
+    for (const p of d.offlinePrinters.slice(0, 4)) {
+      lines.push(`· ${p.name}（状态：${p.status}）`);
+    }
+    lines.push('');
+  }
+  for (const g of d.guidance || []) lines.push(`· ${g}`);
+  return {
+    text: lines.join('\n'),
+    meta: '外设体检 · 只读实测',
+  };
+}
+
+// ── 账号权限与安全防坑基线（sys.hygiene_check）──
+async function answerHygieneCheck(q, forced = false) {
+  const asks = forced || matchV04Intent(q) === 'hygiene_check';
+  if (!asks) return null;
+
+  const res = await api.capabilityCall('sys.hygiene_check', {});
+  if (!res || !res.ok || !res.data) {
+    return {
+      text: '浏览器预览里没法读取账号权限与 Defender 实时防护状态，请在桌面应用里做一次安全防坑基线体检。',
+      meta: '安全基线 · 预览',
+    };
+  }
+  const d = res.data;
+  const lines = [d.summary || '已完成安全防坑基线体检：', ''];
+  for (const it of d.items || []) {
+    const icon = it.status === 'ok' ? '✓' : it.status === 'warn' ? '!' : '·';
+    lines.push(`${icon} ${it.label}：${it.detail}`);
+  }
+  if (Array.isArray(d.guidance) && d.guidance.length) {
+    lines.push('');
+    for (const g of d.guidance) lines.push(`· ${g}`);
+  }
+  return {
+    text: lines.join('\n'),
+    meta: '安全基线 · 只读实测',
+    actions: [{ id: 'sys_open:storage', label: '打开 Windows 存储感知' }],
   };
 }
 
@@ -2655,32 +2808,292 @@ function answerHardware(q) {
 // 软件信息
 // ══════════════════════════════════════════════
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '1.0.0';
+
+let LATEST_UPDATE_INFO = null;
+let UPDATE_CONFIG_CACHE = {
+  autoCheckOnStartup: true,
+  preferMirror: true,
+  customBaseUrl: '',
+  installMode: 'installed',
+  installModeLabel: '安装版',
+};
+
+function setUpdateSrcStatus(text, kind = '') {
+  const el = $('update-src-status');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `status-line${kind ? ' ' + kind : ''}`;
+  el.hidden = !text;
+}
+
+function updateNavUpdateBadge(info) {
+  const pill = $('btn-nav-update-pill');
+  if (!pill) return;
+  if (info && info.hasUpdate && info.latestVersion) {
+    pill.textContent = `新版本 v${info.latestVersion}`;
+    pill.title = `发现新版本 v${info.latestVersion}，点击前往设置页查看更新详情`;
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+
+function renderUpdateProgressState(ev) {
+  const box = $('update-result');
+  if (!box || !ev) return;
+  const progWrap = box.querySelector('#upd-prog-wrap');
+  const progLabel = box.querySelector('#upd-prog-label');
+  const progSpeed = box.querySelector('#upd-prog-speed');
+  const progFill = box.querySelector('#upd-prog-fill');
+  const stateMsg = box.querySelector('#upd-state-msg');
+  const btnDl = box.querySelector('#btn-upd-inapp');
+  const btnCancel = box.querySelector('#btn-upd-cancel');
+  const btnInstall = box.querySelector('#btn-upd-install');
+
+  if (ev.status === 'checking' || ev.status === 'downloading' || ev.status === 'verifying') {
+    if (progWrap) progWrap.hidden = false;
+    const pct = Number(ev.percent || 0).toFixed(1);
+    if (progFill) progFill.style.width = `${Math.min(100, Math.max(0, Number(ev.percent || 0)))}%`;
+    if (progLabel) {
+      if (ev.status === 'checking') {
+        progLabel.textContent = ev.message || '正在拉取 SHA256SUMS.txt 校验清单…';
+      } else if (ev.status === 'verifying') {
+        progLabel.textContent = ev.message || '下载完成，正在核验 SHA-256 完整性…';
+      } else {
+        progLabel.textContent = `正在下载更新包：${pct}%（${formatBytes(ev.downloadedBytes || 0)}${ev.totalBytes ? ' / ' + formatBytes(ev.totalBytes) : ''}）`;
+      }
+    }
+    if (progSpeed) progSpeed.textContent = ev.speedBps ? formatSpeed(ev.speedBps) : '';
+    if (btnDl) btnDl.hidden = true;
+    if (btnCancel) btnCancel.hidden = false;
+    if (btnInstall) btnInstall.hidden = true;
+    if (stateMsg) stateMsg.innerHTML = '';
+    return;
+  }
+
+  if (ev.status === 'ready' || ev.status === 'applying') {
+    if (progWrap) progWrap.hidden = false;
+    if (progFill) progFill.style.width = '100%';
+    if (progLabel) {
+      progLabel.textContent = ev.status === 'applying'
+        ? (ev.message || '正在后台静默升级并重启…')
+        : '下载与 SHA-256 完整性核验已完成（100%）';
+    }
+    if (progSpeed) progSpeed.textContent = '';
+    if (btnDl) btnDl.hidden = true;
+    if (btnCancel) btnCancel.hidden = true;
+    if (btnInstall) {
+      btnInstall.hidden = ev.status === 'applying';
+      btnInstall.disabled = ev.status === 'applying';
+    }
+    const shortSha = ev.sha256 ? `${String(ev.sha256).slice(0, 12)}…` : '';
+    if (stateMsg) {
+      stateMsg.innerHTML = `<div class="update-verified-badge">✓ SHA-256 校验通过${shortSha ? `（${escapeHtml(shortSha)}）` : ''}</div>`;
+    }
+    return;
+  }
+
+  if (ev.status === 'cancelled') {
+    if (progWrap) progWrap.hidden = true;
+    if (btnDl) { btnDl.hidden = false; btnDl.disabled = false; }
+    if (btnCancel) btnCancel.hidden = true;
+    if (btnInstall) btnInstall.hidden = true;
+    if (stateMsg) stateMsg.innerHTML = '<div style="margin-top:6px;color:var(--dim)">已取消本次更新包下载。</div>';
+    return;
+  }
+
+  if (ev.status === 'error') {
+    if (progWrap) progWrap.hidden = true;
+    if (btnDl) { btnDl.hidden = false; btnDl.disabled = false; }
+    if (btnCancel) btnCancel.hidden = true;
+    if (btnInstall) btnInstall.hidden = true;
+    if (stateMsg) {
+      stateMsg.innerHTML = `<div style="margin-top:6px;color:var(--red)">${escapeHtml(ev.error || '下载或校验失败')}，可改用下方蓝奏云手动下载。</div>`;
+    }
+  }
+}
+
+function renderUpdateResultBox(r) {
+  const box = $('update-result');
+  if (!box) return;
+  box.hidden = false;
+  LATEST_UPDATE_INFO = r || null;
+  updateNavUpdateBadge(r);
+
+  if (r && r.installModeLabel && $('info-install-mode')) {
+    $('info-install-mode').textContent = r.installModeLabel;
+  }
+
+  const summary = escapeHtml((r && r.summary) || '检查完成。');
+  const titleLine = r && r.hasUpdate && r.title
+    ? `<div style="margin-top:4px;color:var(--text)"><strong>${escapeHtml(r.title)}</strong>${r.sha256 ? ` <span class="mono" style="font-size:11px;color:var(--dim)">SHA-256: ${escapeHtml(String(r.sha256).slice(0, 12))}…</span>` : ''}</div>`
+    : '';
+  const notesLine = r && r.hasUpdate && r.releaseNotes
+    ? `<div class="update-notes">${escapeHtml(r.releaseNotes)}</div>`
+    : '';
+  const lanzouUrl = (r && r.lanzouUrl) || 'https://wwblz.lanzouu.com/b01i61inji';
+  const lanzouCode = (r && r.lanzouCode) || '11';
+  const releaseUrl = (r && r.releaseUrl) || 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest';
+  const canInApp = Boolean(r && r.hasUpdate && r.canInAppUpdate && r.downloadUrl && r.filename);
+
+  box.innerHTML =
+    `<div>${summary}</div>${titleLine}${notesLine}` +
+    `<div class="update-progress-wrap" id="upd-prog-wrap" hidden>` +
+      `<div class="update-progress-meta"><span id="upd-prog-label">准备下载…</span><span id="upd-prog-speed"></span></div>` +
+      `<div class="update-progress-bar"><div class="update-progress-fill" id="upd-prog-fill"></div></div>` +
+    `</div>` +
+    `<div id="upd-state-msg"></div>` +
+    `<div class="update-links">` +
+      (canInApp
+        ? `<button class="btn primary sm" type="button" id="btn-upd-inapp">立即下载并更新</button>` +
+          `<button class="btn ghost sm" type="button" id="btn-upd-cancel" hidden>取消下载</button>` +
+          `<button class="btn primary sm" type="button" id="btn-upd-install" hidden>立即安装并重启</button>`
+        : '') +
+      `<button class="btn ${canInApp ? 'ghost' : 'primary'} sm" type="button" id="btn-upd-lanzou">国内蓝奏云下载（提取码 ${escapeHtml(lanzouCode)}）</button>` +
+      `<button class="btn ghost sm" type="button" id="btn-upd-gh">GitHub Releases</button>` +
+    `</div>`;
+
+  $('btn-upd-lanzou').onclick = () => api.openExternal(lanzouUrl);
+  $('btn-upd-gh').onclick = () => api.openExternal(releaseUrl);
+
+  const dlBtn = $('btn-upd-inapp');
+  const cancelBtn = $('btn-upd-cancel');
+  const installBtn = $('btn-upd-install');
+
+  if (dlBtn && canInApp) {
+    dlBtn.onclick = async () => {
+      dlBtn.disabled = true;
+      try {
+        await api.updateDownloadStart({
+          version: r.latestVersion || '',
+          downloadUrl: r.downloadUrl,
+          sumsUrl: r.sumsUrl || null,
+          filename: r.filename,
+          expectedSha256: r.sha256 || '',
+          totalBytes: Number(r.totalBytes || 0),
+          installMode: r.installMode || UPDATE_CONFIG_CACHE.installMode || 'installed',
+          autoApply: isTauriEnv(),
+        });
+      } catch (e) {
+        renderUpdateProgressState({ status: 'error', error: e.message || String(e) });
+      }
+    };
+  }
+  if (cancelBtn) {
+    cancelBtn.onclick = () => api.updateDownloadCancel().catch(() => {});
+  }
+  if (installBtn) {
+    installBtn.onclick = async () => {
+      installBtn.disabled = true;
+      try {
+        const msg = await api.updateInstallLaunch();
+        const sm = box.querySelector('#upd-state-msg');
+        if (sm) sm.innerHTML = `<div class="update-verified-badge">${escapeHtml(msg)}</div>`;
+      } catch (e) {
+        installBtn.disabled = false;
+        renderUpdateProgressState({ status: 'error', error: e.message || String(e) });
+      }
+    };
+  }
+}
 
 function initUpdateCheck() {
   const btn = $('btn-check-update');
   const box = $('update-result');
+  const srcInput = $('update-base-url');
+  const srcSave = $('btn-update-src-save');
+  const chkStartup = $('chk-update-startup');
+  const chkMirror = $('chk-update-mirror');
+  const navPill = $('btn-nav-update-pill');
+
+  if (navPill) {
+    navPill.onclick = () => {
+      goto('settings');
+      const card = $('setting-update-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+  }
+
+  async function saveUpdatePreferences(showTip = true) {
+    const payload = {
+      autoCheckOnStartup: chkStartup ? chkStartup.checked : true,
+      preferMirror: chkMirror ? chkMirror.checked : true,
+      customBaseUrl: srcInput ? srcInput.value.trim() : '',
+    };
+    const saved = await api.updateConfigSave(payload);
+    UPDATE_CONFIG_CACHE = { ...UPDATE_CONFIG_CACHE, ...saved };
+    if (srcInput) srcInput.value = saved.customBaseUrl || '';
+    if (showTip) {
+      setUpdateSrcStatus(
+        saved.customBaseUrl
+          ? '更新偏好与自定义源已保存。'
+          : '更新偏好已保存（默认使用 GitHub Releases + 国内加速镜像双向回退）。',
+        'ok',
+      );
+    }
+    return saved;
+  }
+
+  // 加载持久化配置 + 运行形态（安装版 / 便携版），并在启动 3 秒后按开关静默检查一次
+  api.updateConfigGet().then((cfg) => {
+    if (!cfg) return;
+    UPDATE_CONFIG_CACHE = { ...UPDATE_CONFIG_CACHE, ...cfg };
+    if (srcInput && cfg.customBaseUrl) srcInput.value = cfg.customBaseUrl;
+    if (chkStartup) chkStartup.checked = cfg.autoCheckOnStartup !== false;
+    if (chkMirror) chkMirror.checked = cfg.preferMirror !== false;
+    if ($('info-install-mode') && cfg.installModeLabel) {
+      $('info-install-mode').textContent = cfg.installModeLabel;
+    }
+
+    // 启动 3 秒后后台静默检查（绝不弹窗、绝不自动下载，仅发现新版时在左下角亮低调徽章）
+    if (cfg.autoCheckOnStartup !== false && isTauriEnv()) {
+      setTimeout(async () => {
+        try {
+          const info = await api.checkAppUpdate();
+          if (info && info.hasUpdate) {
+            renderUpdateResultBox(info);
+          }
+        } catch {}
+      }, 3000);
+    }
+  }).catch(() => {});
+
+  if (chkStartup) {
+    chkStartup.onchange = () => {
+      saveUpdatePreferences(true).catch((e) => setUpdateSrcStatus(`保存失败：${e.message || e}`, 'err'));
+    };
+  }
+  if (chkMirror) {
+    chkMirror.onchange = () => {
+      saveUpdatePreferences(true).catch((e) => setUpdateSrcStatus(`保存失败：${e.message || e}`, 'err'));
+    };
+  }
+
+  if (srcSave && srcInput) {
+    srcSave.onclick = async () => {
+      srcSave.disabled = true;
+      try {
+        await saveUpdatePreferences(true);
+      } catch (e) {
+        setUpdateSrcStatus(`保存失败：${e.message || e}`, 'err');
+      } finally {
+        srcSave.disabled = false;
+      }
+    };
+  }
+
+  api.onUpdateProgress((ev) => renderUpdateProgressState(ev));
+
   if (!btn || !box) return;
   btn.onclick = async () => {
     btn.disabled = true;
     btn.textContent = '检查中…';
     box.hidden = false;
-    box.textContent = '正在核对最新版本…';
+    box.textContent = '正在核对最新版本与 SHA256SUMS.txt…';
     try {
       const r = await api.checkAppUpdate();
-      const summary = escapeHtml((r && r.summary) || '检查完成。');
-      const titleLine = r && r.hasUpdate && r.title ? `<div style="margin-top:4px;color:var(--text)"><strong>${escapeHtml(r.title)}</strong></div>` : '';
-      const lanzouUrl = (r && r.lanzouUrl) || 'https://wwblz.lanzouu.com/b01i61inji';
-      const lanzouCode = (r && r.lanzouCode) || '11';
-      const releaseUrl = (r && r.releaseUrl) || 'https://github.com/SparkforDream/local-ai-helper-tauri/releases/latest';
-      box.innerHTML =
-        `<div>${summary}</div>${titleLine}` +
-        `<div class="update-links">` +
-        `<button class="btn primary sm" type="button" id="btn-upd-lanzou">国内蓝奏云下载（提取码 ${escapeHtml(lanzouCode)}）</button>` +
-        `<button class="btn ghost sm" type="button" id="btn-upd-gh">GitHub Releases</button>` +
-        `</div>`;
-      $('btn-upd-lanzou').onclick = () => api.openExternal(lanzouUrl);
-      $('btn-upd-gh').onclick = () => api.openExternal(releaseUrl);
+      renderUpdateResultBox(r);
     } catch (e) {
       box.textContent = `检查失败：${e.message || e}`;
     } finally {
@@ -2890,6 +3303,70 @@ async function initSearchSettings() {
   }
 }
 
+function setPatchStatus(text, kind = '') {
+  const el = $('patch-status');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `status-line${kind ? ' ' + kind : ''}`;
+  el.hidden = !text;
+}
+
+async function reloadLocalPatches(showToast = false) {
+  const summaryEl = $('patch-summary');
+  try {
+    const report = await api.patchesLoad();
+    const offRes = applyOfficialPatches(report?.official || []);
+    const gdRes = applyGuidePatches(report?.guides || []);
+    const rejected = (report?.rejectedCount || 0) + (offRes.rejected || 0) + (gdRes.rejected || 0);
+    if (summaryEl) {
+      if (!report?.filesScanned) {
+        summaryEl.textContent = '当前未放入外部补丁（使用内置 69 个核验官网 + 62 类离线排查剧本）。';
+      } else {
+        const parts = [
+          `已加载 ${report.filesLoaded}/${report.filesScanned} 个补丁文件`,
+          `官网新增 ${offRes.added} / 覆写 ${offRes.overridden}`,
+          `剧本补丁 ${gdRes.loaded} 条`,
+        ];
+        if (rejected > 0) parts.push(`已安全拦截 ${rejected} 条不合格项`);
+        summaryEl.textContent = parts.join(' · ') + '。';
+      }
+    }
+    if (showToast) {
+      const warnTip = report?.warnings?.length ? `（注：${report.warnings[0]}）` : '';
+      setPatchStatus(`补丁已重新加载${warnTip}`, rejected > 0 ? '' : 'ok');
+    }
+  } catch (e) {
+    if (summaryEl) summaryEl.textContent = '本地补丁加载失败，已继续使用内置规则。';
+    if (showToast) setPatchStatus(`加载失败：${e.message || e}`, 'err');
+  }
+}
+
+function initPatchSettings() {
+  const reloadBtn = $('btn-patch-reload');
+  if (reloadBtn) {
+    reloadBtn.onclick = async () => {
+      reloadBtn.disabled = true;
+      await reloadLocalPatches(true);
+      reloadBtn.disabled = false;
+    };
+  }
+  const openBtn = $('btn-patch-open');
+  if (openBtn) {
+    openBtn.onclick = async () => {
+      openBtn.disabled = true;
+      try {
+        const dir = await api.patchesOpenDir();
+        setPatchStatus(`已打开补丁目录：${dir}`, 'ok');
+      } catch (e) {
+        setPatchStatus(`打开目录失败：${e.message || e}`, 'err');
+      } finally {
+        openBtn.disabled = false;
+      }
+    };
+  }
+  reloadLocalPatches(false);
+}
+
 // ══════════════════════════════════════════════
 // 启动
 // ══════════════════════════════════════════════
@@ -2901,6 +3378,7 @@ initLlmSettings();
 initSearchSettings();
 initDownloadSettings();
 initFsPolicySettings();
+initPatchSettings();
 initAuditControls();
 initRuntimeControls();
 initStreamEvents();
